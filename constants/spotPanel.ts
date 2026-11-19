@@ -30,8 +30,8 @@ export const SPOT_PANEL = {
     lg: { widthRem: 50, gapRem: 1 },
   },
   /**
-   * Top clearance subtracted from `100dvh` on mobile — matches SpotBox
-   * `h-[calc(100dvh-68px)]`.
+   * Map clearance kept above the mobile sheet, below the top bar — matches
+   * SpotBox `h-[calc(100dvh-var(--top-bar-h)-68px)]`.
    */
   mobileTopClearancePx: 68,
   /** Peek strip below `sm` (px). */

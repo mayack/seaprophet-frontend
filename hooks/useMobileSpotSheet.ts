@@ -11,6 +11,7 @@ import {
 } from 'react'
 import { SPOT_PANEL } from '@/constants/spotPanel'
 import { useBreakpoint } from '@/hooks/useBreakpoint'
+import { useTopBar } from '@/contexts/TopBarContext'
 import {
   getMobilePanelHeightPx,
   getMobilePeekVisiblePx,
@@ -87,6 +88,7 @@ export function useMobileSpotSheet({
   panelRef,
 }: UseMobileSpotSheetOptions): UseMobileSpotSheetResult {
   const { width: viewportWidth } = useBreakpoint()
+  const { topBarPx } = useTopBar()
   const peekVisiblePx = getMobilePeekVisiblePx(viewportWidth)
 
   const [snap, setSnap] = useState<SpotSheetSnap>('closed')
@@ -101,7 +103,7 @@ export function useMobileSpotSheet({
   const peekVisibleRef = useRef(peekVisiblePx)
   const dragEnabledRef = useRef(dragEnabled)
 
-  const height = panelHeight || getMobilePanelHeightPx()
+  const height = panelHeight || getMobilePanelHeightPx(topBarPx)
 
   /* eslint-disable react-hooks/refs -- sync for pointer handlers between renders */
   snapRef.current = snap

@@ -1,10 +1,11 @@
 import type mapboxgl from 'mapbox-gl'
-import type { WindFieldMeta } from './windData'
 
 /**
- * Windy-style animated wind particles as a Canvas2D overlay.
+ * Windy-style animated particles as a Canvas2D overlay, for any flow field
+ * the map shows: wind, swell. Each field decodes its own frames and supplies
+ * its colour ramp (see ParticleField); everything else here is shared.
  *
- * Particles live in GEOGRAPHIC space (lon/lat) and are advected by the wind
+ * Particles live in GEOGRAPHIC space (lon/lat) and are advected by the
  * field each animation frame, then projected through `map.project`, so they
  * track pans/zooms and work under any projection — including globe, which
  * killed the Mapbox raster-particle attempt.
@@ -47,11 +48,9 @@ const ALPHA_LEVELS = 6
 // geographic step per frame is derived from this against the current
 // meters-per-pixel, so motion feels equally alive at every zoom.
 const TARGET_PX_PER_FRAME_AT_8MS = 1.4
-// Below this the field is dead (or a land grid point) and a particle would sit
-// still forever, so it respawns. Kept very low on purpose: the source field is
-// 1°, and a higher threshold evacuates whole light-wind regions — the calm SE
-// corner of Biscay used to render as blank ocean with a hard edge at the coast.
-const DEAD_AIR_MS = 0.05
+// Random tries to place a respawning particle somewhere the field allows
+// (e.g. on water) before giving up for this frame.
+const SPAWN_TRIES = 10
 // A 1 m/s particle advances 0.18 px/frame, so an honest tail in calm air is
 // a couple of pixels long and invisible against a dark basemap. Tails shorter
 // than this are drawn as a dash of this length along the flow; the colour
@@ -67,32 +66,45 @@ const MAX_PARTICLES = 6000
 // visible gain on 1px lines.
 const MAX_DPR = 2
 
-// Same hue progression as the Windy/Mapbox ramp, keyed by speed (m/s):
-// [min speed, r, g, b, alpha at the head of the tail].
-const COLOR_STOPS: Array<[number, number, number, number, number]> = [
-  [0, 134, 163, 171, 0.85],
-  [4, 110, 143, 208, 0.9],
-  [7, 15, 147, 167, 0.9],
-  [10, 57, 163, 57, 0.9],
-  [13, 194, 134, 62, 0.95],
-  [16, 200, 66, 13, 0.95],
-  [20, 210, 0, 50, 1],
-  [24, 175, 80, 136, 1],
-  [28, 117, 74, 147, 1],
-]
+/** Colour ramp entry: [min value, r, g, b, alpha at the head of the tail]. */
+export type ColorStop = [number, number, number, number, number]
 
-// strokeStyle per (colour, alpha level), built once.
-const BUCKET_STYLES: string[] = COLOR_STOPS.flatMap(([, r, g, b, a]) =>
-  Array.from(
-    { length: ALPHA_LEVELS },
-    (_, level) =>
-      `rgba(${r},${g},${b},${((a * (level + 1)) / ALPHA_LEVELS).toFixed(3)})`
+/** A field at one point: velocity (m/s east, north) and the colour value. */
+export interface FieldSample {
+  u: number
+  v: number
+  value: number
+}
+
+/**
+ * What the engine animates. A field decodes its own frame format and may
+ * fence particles out of places (swell keeps them off land).
+ */
+export interface ParticleField {
+  /** One frame at a point, or null where there is no data (land, ice). */
+  sample(frame: Uint8Array, lon: number, lat: number): FieldSample | null
+  /** Ramp keyed by FieldSample.value, ascending. */
+  colorStops: ColorStop[]
+  /** Below this speed (m/s) a particle would sit still forever: respawn it. */
+  minSpeed: number
+  /** False where particles may not be. Omitted: allowed everywhere. */
+  allows?: (lon: number, lat: number) => boolean
+}
+
+/** strokeStyle per (colour, alpha level). */
+function bucketStyles(stops: ColorStop[]): string[] {
+  return stops.flatMap(([, r, g, b, a]) =>
+    Array.from(
+      { length: ALPHA_LEVELS },
+      (_, level) =>
+        `rgba(${r},${g},${b},${((a * (level + 1)) / ALPHA_LEVELS).toFixed(3)})`
+    )
   )
-)
+}
 
-function colorIndex(speed: number): number {
-  for (let i = COLOR_STOPS.length - 1; i >= 0; i--) {
-    if (speed >= COLOR_STOPS[i][0]) return i
+function colorIndex(stops: ColorStop[], value: number): number {
+  for (let i = stops.length - 1; i >= 0; i--) {
+    if (value >= stops[i][0]) return i
   }
   return 0
 }
@@ -121,11 +133,12 @@ interface Particle {
   dy: number
 }
 
-export class WindParticleEngine {
+export class ParticleEngine {
   private map: mapboxgl.Map
   private canvas: HTMLCanvasElement
   private ctx: CanvasRenderingContext2D
-  private meta: WindFieldMeta | null = null
+  private field: ParticleField | null = null
+  private bucketStyles: string[] = []
   private frame: Uint8Array | null = null
   // Cross-fade state: while blending, samples lerp prevFrame -> frame so a
   // timeline step reshapes the flow smoothly instead of snapping.
@@ -141,7 +154,7 @@ export class WindParticleEngine {
   private epoch = 0
   private moving = false
   // Segment buffers per (colour, alpha level): x0,y0,x1,y1 runs.
-  private buckets: number[][] = BUCKET_STYLES.map(() => [])
+  private buckets: number[][] = []
   private resizeHandler = (): void => this.resize()
   private moveStartHandler = (): void => {
     this.moving = true
@@ -174,10 +187,15 @@ export class WindParticleEngine {
     this.loop()
   }
 
-  setField(meta: WindFieldMeta, frame: Uint8Array): void {
-    this.meta = meta
+  setField(field: ParticleField, frame: Uint8Array): void {
+    this.field = field
+    this.bucketStyles = bucketStyles(field.colorStops)
+    this.buckets = this.bucketStyles.map(() => [])
     this.frame = frame
-    if (this.particles.length === 0) this.seed()
+    this.prevFrame = null
+    // Reseed: particles placed before the field arrived may sit where it
+    // doesn't allow them.
+    this.seed()
   }
 
   setFrame(frame: Uint8Array, transitionMs = 0): void {
@@ -247,19 +265,28 @@ export class WindParticleEngine {
     return p
   }
 
-  /** Move a particle to a random point in view with a fresh, empty tail. */
+  /**
+   * Move a particle to a random point in view, somewhere the field allows,
+   * with a fresh, empty tail. When the view has nowhere allowed (all land),
+   * the particle stays dead until a later respawn finds a spot.
+   */
   private respawn(p: Particle): void {
     const bounds = this.map.getBounds()
+    let placed = false
     if (bounds) {
       const sw = bounds.getSouthWest()
       const ne = bounds.getNorthEast()
-      p.lon = sw.lng + Math.random() * (ne.lng - sw.lng)
-      p.lat = sw.lat + Math.random() * (ne.lat - sw.lat)
+      for (let i = 0; i < SPAWN_TRIES && !placed; i++) {
+        p.lon = sw.lng + Math.random() * (ne.lng - sw.lng)
+        p.lat = sw.lat + Math.random() * (ne.lat - sw.lat)
+        placed = this.canOccupy(p.lon, p.lat)
+      }
     }
     p.age = 0
-    p.life =
-      MIN_LIFE_FRAMES +
-      Math.floor(Math.random() * (MAX_LIFE_FRAMES - MIN_LIFE_FRAMES))
+    p.life = placed
+      ? MIN_LIFE_FRAMES +
+        Math.floor(Math.random() * (MAX_LIFE_FRAMES - MIN_LIFE_FRAMES))
+      : 0
     p.count = 0
     p.head = -1
     p.epoch = this.epoch
@@ -287,60 +314,45 @@ export class WindParticleEngine {
     return t
   }
 
-  /** Bilinear u,v (m/s) from one byte grid at a geographic position. */
-  private sampleFrame(
-    frame: Uint8Array,
-    lon: number,
-    lat: number
-  ): [number, number] {
-    const meta = this.meta
-    if (!meta) return [0, 0]
-    // Wrap longitude into grid space; clamp latitude.
-    let x = (((lon - meta.lon0) % 360) + 360) % 360
-    let y = (meta.lat0 - lat) / meta.step
-    x /= meta.step
-    y = Math.max(0, Math.min(meta.height - 1.001, y))
-    const x0 = Math.floor(x)
-    const y0 = Math.floor(y)
-    const fx = x - x0
-    const fy = y - y0
-    const x1 = (x0 + 1) % meta.width
-    const y1 = Math.min(y0 + 1, meta.height - 1)
-    const dq = (b: number, min: number, max: number): number =>
-      min + (b / 255) * (max - min)
-    const at = (col: number, row: number): [number, number] => {
-      const p = (row * meta.width + col) * 2
-      return [
-        dq(frame[p], meta.uMin, meta.uMax),
-        dq(frame[p + 1], meta.vMin, meta.vMax),
-      ]
-    }
-    const [u00, v00] = at(x0, y0)
-    const [u10, v10] = at(x1, y0)
-    const [u01, v01] = at(x0, y1)
-    const [u11, v11] = at(x1, y1)
-    const u =
-      (u00 * (1 - fx) + u10 * fx) * (1 - fy) + (u01 * (1 - fx) + u11 * fx) * fy
-    const v =
-      (v00 * (1 - fx) + v10 * fx) * (1 - fy) + (v01 * (1 - fx) + v11 * fx) * fy
-    return [u, v]
+  /** Somewhere the field has data and allows particles. */
+  private canOccupy(lon: number, lat: number): boolean {
+    const field = this.field
+    if (!field || !this.frame) return true
+    if (field.allows && !field.allows(lon, lat)) return false
+    return field.sample(this.frame, lon, lat) !== null
   }
 
-  /** Time-blended sample across the cross-fade, if one is running. */
-  private sample(lon: number, lat: number, t: number): [number, number] {
-    if (!this.frame) return [0, 0]
-    const [u1, v1] = this.sampleFrame(this.frame, lon, lat)
-    if (t >= 1 || !this.prevFrame) return [u1, v1]
-    const [u0, v0] = this.sampleFrame(this.prevFrame, lon, lat)
-    return [u0 + (u1 - u0) * t, v0 + (v1 - v0) * t]
+  /**
+   * Time-blended sample across the cross-fade, if one is running. Null where
+   * the current frame has no data; where only the previous frame lacks it,
+   * the current frame's value is used as is.
+   */
+  private sample(lon: number, lat: number, t: number): FieldSample | null {
+    const field = this.field
+    if (!field || !this.frame) return null
+    const s1 = field.sample(this.frame, lon, lat)
+    if (!s1 || t >= 1 || !this.prevFrame) return s1
+    const s0 = field.sample(this.prevFrame, lon, lat)
+    if (!s0) return s1
+    return {
+      u: s0.u + (s1.u - s0.u) * t,
+      v: s0.v + (s1.v - s0.v) * t,
+      value: s0.value + (s1.value - s0.value) * t,
+    }
   }
 
   /** Advance one particle by one frame. False if it had to respawn. */
   private advance(p: Particle, dt: number, blend: number): boolean {
-    const [u, v] = this.sample(p.lon, p.lat, blend)
-    const speed = Math.hypot(u, v)
+    const field = this.field
+    const s = this.sample(p.lon, p.lat, blend)
     p.age += 1
-    if (p.age > p.life || speed < DEAD_AIR_MS) {
+    if (!field || !s || p.age > p.life) {
+      this.respawn(p)
+      return false
+    }
+    const { u, v } = s
+    const speed = Math.hypot(u, v)
+    if (speed < field.minSpeed) {
       this.respawn(p)
       return false
     }
@@ -355,7 +367,11 @@ export class WindParticleEngine {
     p.lat += (v * dt) / 111320
     p.lon += (u * dt) / (111320 * Math.max(0.1, Math.cos(latRad)))
     p.lat = Math.max(-89.9, Math.min(89.9, p.lat))
-    p.color = colorIndex(speed)
+    if (field.allows && !field.allows(p.lon, p.lat)) {
+      this.respawn(p)
+      return false
+    }
+    p.color = colorIndex(field.colorStops, s.value)
 
     const to = this.map.project([p.lon, p.lat])
     const dx = to.x - p.x
@@ -386,13 +402,13 @@ export class WindParticleEngine {
     this.raf = requestAnimationFrame(this.loop)
     const ctx = this.ctx
     ctx.clearRect(0, 0, this.width, this.height)
-    if (!this.meta || !this.frame) return
+    if (!this.field || !this.frame) return
 
     const center = this.map.getCenter()
     const metersPerPixel =
       (156543.03 * Math.cos((center.lat * Math.PI) / 180)) /
       Math.pow(2, this.map.getZoom())
-    // Seconds of wind advection per animation frame to hit the target speed.
+    // Seconds of advection per animation frame to hit the target speed.
     const dt = (TARGET_PX_PER_FRAME_AT_8MS * metersPerPixel) / 8
 
     const target = this.particleTarget()
@@ -412,7 +428,7 @@ export class WindParticleEngine {
     for (let b = 0; b < this.buckets.length; b++) {
       const seg = this.buckets[b]
       if (seg.length === 0) continue
-      ctx.strokeStyle = BUCKET_STYLES[b]
+      ctx.strokeStyle = this.bucketStyles[b]
       ctx.beginPath()
       for (let i = 0; i < seg.length; i += 4) {
         ctx.moveTo(seg[i], seg[i + 1])
@@ -469,8 +485,8 @@ export class WindParticleEngine {
       prevY = y
     }
 
-    // Calm air: an honest tail is too short to see, so draw a dash along the
-    // flow instead.
+    // Slow flow (calm air): an honest tail is too short to see, so draw a
+    // dash along the flow instead.
     if (tailLen < MIN_TAIL_PX) {
       const stepLen = Math.hypot(p.dx, p.dy)
       if (stepLen > 0) {

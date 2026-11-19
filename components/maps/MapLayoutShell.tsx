@@ -2,7 +2,9 @@ import React from 'react'
 import { SpotPanelProvider } from '@/contexts/SpotPanelContext'
 import { HomeSpotProvider } from '@/contexts/HomeSpotContext'
 import { NowConditionsProvider } from '@/contexts/NowConditionsContext'
+import { TopBarProvider } from '@/contexts/TopBarContext'
 import { MapNavigator } from '@/components/maps/MapNavigator'
+import { MapShellFrame } from '@/components/maps/MapShellFrame'
 import { SpotBox } from '@/components/spot/SpotBox'
 import { SpotDocumentTitle } from '@/components/spot/SpotDocumentTitle'
 
@@ -14,16 +16,16 @@ export function MapLayoutShell({
   return (
     <HomeSpotProvider>
       <NowConditionsProvider>
-        <SpotPanelProvider>
-          <SpotDocumentTitle />
-          {/* fixed inset-0 fills the real visible viewport without viewport
-              units — Chrome on iOS can't keep dvh in sync with its toolbars. */}
-          <div className="fixed inset-0">
-            <MapNavigator height="100%" />
-            {children}
-            <SpotBox />
-          </div>
-        </SpotPanelProvider>
+        <TopBarProvider>
+          <SpotPanelProvider>
+            <SpotDocumentTitle />
+            <MapShellFrame>
+              <MapNavigator height="100%" />
+              {children}
+              <SpotBox />
+            </MapShellFrame>
+          </SpotPanelProvider>
+        </TopBarProvider>
       </NowConditionsProvider>
     </HomeSpotProvider>
   )

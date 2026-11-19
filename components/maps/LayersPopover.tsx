@@ -1,7 +1,7 @@
 'use client'
 
 import React from 'react'
-import { Wind } from 'lucide-react'
+import { Layers } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Tooltip,
@@ -11,18 +11,19 @@ import {
 import { cn } from '@/lib/utils'
 
 interface LayersPopoverProps {
-  windEnabled: boolean
-  onToggleWind: () => void
+  /** Whether a layer is on the map. */
+  active: boolean
+  onToggle: () => void
 }
 
 /**
- * Wind-layer toggle in the top toolbar. Clicking it turns the particle overlay
- * on/off; the icon glows blue (matching the locate button) while active, so the
- * map's live-overlay state is visible at a glance.
+ * Layers button in the map toolbar. Turns the layer overlay (and the top bar
+ * with its picker and timeline) off, or back on with the last layer used;
+ * the icon glows blue (matching the locate button) while a layer is on.
  */
 export function LayersPopover({
-  windEnabled,
-  onToggleWind,
+  active,
+  onToggle,
 }: LayersPopoverProps): React.JSX.Element {
   return (
     <Tooltip>
@@ -31,17 +32,17 @@ export function LayersPopover({
           <Button
             variant="elevated"
             size="icon-sm"
-            aria-label="Wind layer"
-            aria-pressed={windEnabled}
-            onClick={onToggleWind}
+            aria-label="Layers"
+            aria-pressed={active}
+            onClick={onToggle}
             className="rounded-md shadow-none ring-0"
           />
         }
       >
-        <Wind className={cn(windEnabled && 'text-blue-500')} />
+        <Layers className={cn(active && 'text-blue-500')} />
       </TooltipTrigger>
       <TooltipContent side="right" sideOffset={12}>
-        Wind
+        Layers
       </TooltipContent>
     </Tooltip>
   )

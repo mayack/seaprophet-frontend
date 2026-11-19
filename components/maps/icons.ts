@@ -8,6 +8,8 @@ export {
   Move,
   HouseHeart,
   Wind,
+  Waves,
   Play,
   Pause,
+  X,
 } from 'lucide-react'

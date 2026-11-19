@@ -7,7 +7,9 @@ import { toast } from 'sonner'
 import { useUser } from '@/contexts/UserContext'
 import { useHomeSpot } from '@/contexts/HomeSpotContext'
 import { useMapbox } from './useMapbox'
-import { useWindLayer } from './useWindLayer'
+import { useMapLayer } from './useMapLayer'
+import type { MapLayer } from '@/contexts/TopBarContext'
+import type { LucideIcon } from 'lucide-react'
 import { useHomeSpotMarker } from './useHomeSpotMarker'
 import {
   getLocationButtonLabel,
@@ -23,6 +25,9 @@ import {
   LocateOff,
   Move,
   HouseHeart,
+  Wind,
+  Waves,
+  X,
 } from './icons'
 import { Button } from '@/components/ui/button'
 import {
@@ -74,6 +79,16 @@ import {
 import { ViewportSpotsCarousel } from '@/components/maps/ViewportSpotsCarousel'
 import { useNowConditions } from '@/contexts/NowConditionsContext'
 import { normalizeUserUnits } from '@/constants/units'
+
+// Layer picker in the top bar, in display order.
+const LAYER_BUTTONS: Array<{
+  layer: MapLayer
+  label: string
+  Icon: LucideIcon
+}> = [
+  { layer: 'wind', label: 'Wind', Icon: Wind },
+  { layer: 'swell', label: 'Swell', Icon: Waves },
+]
 
 export function MapNavigator({
   className = '',
@@ -158,8 +173,9 @@ export function MapNavigator({
   })
 
   const {
-    windEnabled,
-    toggleWind,
+    activeLayer,
+    setActiveLayer,
+    toggleLayers,
     bandIndex,
     setBandIndex,
     bandCount,
@@ -167,7 +183,26 @@ export function MapNavigator({
     bandTime,
     isPlaying,
     togglePlay,
-  } = useWindLayer(map, isLoaded)
+  } = useMapLayer(map, isLoaded)
+
+  // The top bar slides open and shut above the map. Mapbox only tracks window
+  // resizes, so follow the container frame by frame, and pan by half of any
+  // move of its top edge so what's on screen stays put instead of shifting
+  // with the map's new centre.
+  useEffect(() => {
+    const container = mapRef.current
+    if (!map || !container) return
+    let prevTop = container.getBoundingClientRect().top
+    const observer = new ResizeObserver(() => {
+      map.resize()
+      const top = container.getBoundingClientRect().top
+      const delta = top - prevTop
+      prevTop = top
+      if (delta !== 0) map.panBy([0, delta / 2], { duration: 0 })
+    })
+    observer.observe(container)
+    return (): void => observer.disconnect()
+  }, [map, mapRef])
 
   const activeSpot = spotPanel.activeSpot
 
@@ -394,266 +429,317 @@ export function MapNavigator({
   }, [editPositionRef, isSavingHome, userData.settings, updateUser, finishEdit])
 
   return (
-    <div style={{ height: height }} className="relative bg-muted">
+    <div style={{ height: height }} className="flex flex-col">
+      {/* Top bar, outside the map area. Its height is --top-bar-h: 0 or
+          LAYOUT.topBarPx as a layer turns on and off (see TopBarContext /
+          MapShellFrame). The height itself transitions, and the map below is
+          flex-1, so the map shrinks and grows with it frame by frame. The
+          bottom rule is an inset shadow so it vanishes at 0px, where a border
+          would leave a 1px line. */}
       <div
-        ref={mapRef}
-        className={cn(
-          className,
-          'size-full',
-          mapTouchBlocked && 'pointer-events-none'
-        )}
-      />
+        inert={!activeLayer}
+        className="flex h-(--top-bar-h) shrink-0 items-center gap-2 overflow-hidden bg-background px-2 shadow-[inset_0_-1px_0_var(--color-border)] transition-[height] duration-200 ease-out motion-reduce:transition-none"
+      >
+        {/* Layers, left corner: a label, then one button per layer; the
+            active one is highlighted. */}
+        <div className="flex shrink-0 items-center gap-3">
+          <span className="hidden pl-2 text-xs font-medium sm:inline">
+            Layers
+          </span>
+          <div className="flex items-center gap-1">
+            {LAYER_BUTTONS.map(({ layer, label, Icon }) => (
+              <Button
+                key={layer}
+                type="button"
+                variant="ghost"
+                size="icon-circle-sm"
+                aria-label={`${label} layer`}
+                aria-pressed={activeLayer === layer}
+                onClick={() => setActiveLayer(layer)}
+                className={cn(activeLayer === layer && 'bg-accent')}
+              >
+                <Icon />
+              </Button>
+            ))}
+          </div>
+        </div>
+        <div className="flex min-w-0 flex-1 justify-center">
+          {/* Forecast timeline for the active layer — frames from polvo,
+              refreshed with the forecast prewarm (wind 3-hourly ECMWF, swell
+              6-hourly MFWAM). */}
+          {!isEditing && (
+            <WindTimeline
+              layerLabel={
+                LAYER_BUTTONS.find((b) => b.layer === activeLayer)?.label ??
+                'Layer'
+              }
+              isPlaying={isPlaying}
+              togglePlay={togglePlay}
+              bandIndex={bandIndex}
+              bandCount={bandCount}
+              minBandIndex={minBandIndex}
+              setBandIndex={setBandIndex}
+              bandTime={bandTime}
+            />
+          )}
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-circle-sm"
+          onClick={() => setActiveLayer(null)}
+          aria-label="Close layers"
+          className="shrink-0"
+        >
+          <X />
+        </Button>
+      </div>
 
-      {homeSpotOverlay}
+      <div className="relative min-h-0 flex-1 bg-muted">
+        <div
+          ref={mapRef}
+          className={cn(
+            className,
+            'size-full',
+            mapTouchBlocked && 'pointer-events-none'
+          )}
+        />
 
-      {!isEditing && (
-        <TooltipProvider>
-          <div className="absolute top-4 left-4 flex flex-col items-start gap-3">
-            <SearchSpots />
-            <div className="flex w-full flex-col items-center gap-y-3">
-              <div className="flex flex-col rounded-md shadow-sm ring-1 ring-foreground/10">
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        variant="elevated"
-                        size="icon-sm"
-                        onClick={zoomIn}
-                        aria-label="Zoom in"
-                        className="rounded-t-md rounded-b-none shadow-none ring-0"
-                      />
-                    }
-                  >
-                    <Plus />
-                  </TooltipTrigger>
-                  <TooltipContent side="right" sideOffset={12}>
-                    Zoom in
-                  </TooltipContent>
-                </Tooltip>
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        variant="elevated"
-                        size="icon-sm"
-                        onClick={zoomOut}
-                        aria-label="Zoom out"
-                        className="rounded-t-none rounded-b-md shadow-none ring-0"
-                      />
-                    }
-                  >
-                    <Minus />
-                  </TooltipTrigger>
-                  <TooltipContent side="right" sideOffset={12}>
-                    Zoom out
-                  </TooltipContent>
-                </Tooltip>
-              </div>
-              <div className="flex flex-col rounded-md shadow-sm ring-1 ring-foreground/10">
-                {/*
+        {homeSpotOverlay}
+
+        {!isEditing && (
+          <TooltipProvider>
+            <div className="absolute top-4 left-4 flex flex-col items-start gap-3">
+              <SearchSpots />
+              <div className="flex w-full flex-col items-center gap-y-3">
+                <div className="flex flex-col rounded-md shadow-sm ring-1 ring-foreground/10">
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          variant="elevated"
+                          size="icon-sm"
+                          onClick={zoomIn}
+                          aria-label="Zoom in"
+                          className="rounded-t-md rounded-b-none shadow-none ring-0"
+                        />
+                      }
+                    >
+                      <Plus />
+                    </TooltipTrigger>
+                    <TooltipContent side="right" sideOffset={12}>
+                      Zoom in
+                    </TooltipContent>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          variant="elevated"
+                          size="icon-sm"
+                          onClick={zoomOut}
+                          aria-label="Zoom out"
+                          className="rounded-t-none rounded-b-md shadow-none ring-0"
+                        />
+                      }
+                    >
+                      <Minus />
+                    </TooltipTrigger>
+                    <TooltipContent side="right" sideOffset={12}>
+                      Zoom out
+                    </TooltipContent>
+                  </Tooltip>
+                </div>
+                <div className="flex flex-col rounded-md shadow-sm ring-1 ring-foreground/10">
+                  {/*
                   Locate button is always shown. With tracking off (Settings →
                   Location) it's muted and clicking it asks for consent rather
                   than locating silently.
                 */}
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        variant="elevated"
-                        size="icon-sm"
-                        onClick={
-                          locationTrackingEnabled
-                            ? handleLocationButtonClick
-                            : () => setShowLocationPrompt(true)
-                        }
-                        disabled={
-                          locationTrackingEnabled && locationState === 'loading'
-                        }
-                        aria-label={
-                          locationTrackingEnabled
-                            ? getLocationButtonLabel({
-                                state: locationState,
-                                retryCount,
-                                maxRetries: CONFIG.map.location.maxRetries,
-                              })
-                            : 'Enable location tracking'
-                        }
-                        className="rounded-t-md rounded-b-none shadow-none ring-0"
-                      />
-                    }
-                  >
-                    {!locationTrackingEnabled ? (
-                      <Locate className="text-muted-foreground" />
-                    ) : (
-                      <>
-                        {locationState === 'loading' && (
-                          <Locate className="animate-spin" />
-                        )}
-                        {locationState === 'centered' && (
-                          <LocateFixed className="text-blue-500" />
-                        )}
-                        {locationState === 'off-center' && (
-                          <Locate className="text-blue-500" />
-                        )}
-                        {(locationState === 'error' ||
-                          locationState === 'permission-denied') && (
-                          <LocateOff className="text-red-500" />
-                        )}
-                        {locationState === 'idle' && <Locate />}
-                      </>
-                    )}
-                  </TooltipTrigger>
-                  <TooltipContent side="right" sideOffset={12}>
-                    {locationTrackingEnabled
-                      ? getLocationButtonLabel({
-                          state: locationState,
-                          retryCount,
-                          maxRetries: CONFIG.map.location.maxRetries,
-                        })
-                      : 'Enable location tracking'}
-                  </TooltipContent>
-                </Tooltip>
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        variant="elevated"
-                        size="icon-sm"
-                        onClick={goToHomeSpot}
-                        aria-label="Go to your home spot"
-                        // Always sits beneath the locate button now.
-                        className="rounded-t-none rounded-b-md shadow-none ring-0"
-                      />
-                    }
-                  >
-                    <HouseHeart />
-                  </TooltipTrigger>
-                  <TooltipContent side="right" sideOffset={12}>
-                    Home spot
-                  </TooltipContent>
-                </Tooltip>
-              </div>
-              <div className="flex flex-col rounded-md shadow-sm ring-1 ring-foreground/10">
-                <LayersPopover
-                  windEnabled={windEnabled}
-                  onToggleWind={toggleWind}
-                />
-              </div>
-              {isLoading && (
-                <div
-                  className="flex size-8 items-center justify-center"
-                  aria-label={CONFIG.map.ui.loadingText}
-                >
-                  <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          variant="elevated"
+                          size="icon-sm"
+                          onClick={
+                            locationTrackingEnabled
+                              ? handleLocationButtonClick
+                              : () => setShowLocationPrompt(true)
+                          }
+                          disabled={
+                            locationTrackingEnabled &&
+                            locationState === 'loading'
+                          }
+                          aria-label={
+                            locationTrackingEnabled
+                              ? getLocationButtonLabel({
+                                  state: locationState,
+                                  retryCount,
+                                  maxRetries: CONFIG.map.location.maxRetries,
+                                })
+                              : 'Enable location tracking'
+                          }
+                          className="rounded-t-md rounded-b-none shadow-none ring-0"
+                        />
+                      }
+                    >
+                      {!locationTrackingEnabled ? (
+                        <Locate className="text-muted-foreground" />
+                      ) : (
+                        <>
+                          {locationState === 'loading' && (
+                            <Locate className="animate-spin" />
+                          )}
+                          {locationState === 'centered' && (
+                            <LocateFixed className="text-blue-500" />
+                          )}
+                          {locationState === 'off-center' && (
+                            <Locate className="text-blue-500" />
+                          )}
+                          {(locationState === 'error' ||
+                            locationState === 'permission-denied') && (
+                            <LocateOff className="text-red-500" />
+                          )}
+                          {locationState === 'idle' && <Locate />}
+                        </>
+                      )}
+                    </TooltipTrigger>
+                    <TooltipContent side="right" sideOffset={12}>
+                      {locationTrackingEnabled
+                        ? getLocationButtonLabel({
+                            state: locationState,
+                            retryCount,
+                            maxRetries: CONFIG.map.location.maxRetries,
+                          })
+                        : 'Enable location tracking'}
+                    </TooltipContent>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          variant="elevated"
+                          size="icon-sm"
+                          onClick={goToHomeSpot}
+                          aria-label="Go to your home spot"
+                          // Always sits beneath the locate button now.
+                          className="rounded-t-none rounded-b-md shadow-none ring-0"
+                        />
+                      }
+                    >
+                      <HouseHeart />
+                    </TooltipTrigger>
+                    <TooltipContent side="right" sideOffset={12}>
+                      Home spot
+                    </TooltipContent>
+                  </Tooltip>
                 </div>
-              )}
+                <div className="flex flex-col rounded-md shadow-sm ring-1 ring-foreground/10">
+                  <LayersPopover
+                    active={activeLayer !== null}
+                    onToggle={toggleLayers}
+                  />
+                </div>
+                {isLoading && (
+                  <div
+                    className="flex size-8 items-center justify-center"
+                    aria-label={CONFIG.map.ui.loadingText}
+                  >
+                    <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
 
-          <div className="absolute top-4 right-4 flex flex-row items-center gap-3">
-            <UserMenu user={userData} />
-          </div>
-        </TooltipProvider>
-      )}
+            <div className="absolute top-4 right-4 flex flex-row items-center gap-3">
+              <UserMenu user={userData} />
+            </div>
+          </TooltipProvider>
+        )}
 
-      {/* Wind forecast timeline — 3-hourly ECMWF frames from polvo,
-          refreshed with the forecast prewarm. */}
-      {!isEditing && windEnabled && !isSpotOpen && (
-        <div className="pointer-events-none absolute inset-x-0 top-4 flex justify-center px-17">
-          <WindTimeline
-            isPlaying={isPlaying}
-            togglePlay={togglePlay}
-            bandIndex={bandIndex}
-            bandCount={bandCount}
-            minBandIndex={minBandIndex}
-            setBandIndex={setBandIndex}
-            bandTime={bandTime}
-            onClose={toggleWind}
+        {!isEditing && (
+          <ViewportSpotsCarousel
+            spots={visibleSpots}
+            visible={!isSpotOpen}
+            onSelectSpot={handleSpotClick}
+            conditions={nowConditions}
+            units={cardUnits}
           />
-        </div>
-      )}
+        )}
 
-      {!isEditing && (
-        <ViewportSpotsCarousel
-          spots={visibleSpots}
-          visible={!isSpotOpen}
-          onSelectSpot={handleSpotClick}
-          conditions={nowConditions}
-          units={cardUnits}
-        />
-      )}
-
-      {isEditing && (
-        <>
-          {/* Instruction banner */}
-          <div className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top,0px)+1.5rem)] flex justify-center px-4">
-            <div className="pointer-events-auto flex max-w-[min(28rem,calc(100%-2rem))] items-center justify-center gap-2 rounded-full bg-popover px-4 py-2 text-center text-sm font-medium text-popover-foreground shadow-md ring-1 ring-foreground/10">
-              <Move className="size-4 shrink-0 text-muted-foreground" />
-              Drag the marker to your home spot
+        {isEditing && (
+          <>
+            {/* Instruction banner */}
+            <div className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top,0px)+1.5rem)] flex justify-center px-4">
+              <div className="pointer-events-auto flex max-w-[min(28rem,calc(100%-2rem))] items-center justify-center gap-2 rounded-full bg-popover px-4 py-2 text-center text-sm font-medium text-popover-foreground shadow-md ring-1 ring-foreground/10">
+                <Move className="size-4 shrink-0 text-muted-foreground" />
+                Drag the marker to your home spot
+              </div>
             </div>
-          </div>
 
-          {/* Cancel / Save */}
-          <div className="absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom,0px)+1.5rem)] flex justify-center gap-3 px-4">
-            <Button
-              variant="elevated"
-              size="lg"
-              onClick={cancelEdit}
-              disabled={isSavingHome}
-            >
-              Cancel
-            </Button>
-            <Button
-              size="lg"
-              onClick={handleSaveHomeSpot}
-              disabled={isSavingHome}
-            >
-              {isSavingHome ? (
-                <>
-                  <Spinner />
-                  Saving…
-                </>
-              ) : (
-                'Save home spot'
-              )}
-            </Button>
-          </div>
-        </>
-      )}
+            {/* Cancel / Save */}
+            <div className="absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom,0px)+1.5rem)] flex justify-center gap-3 px-4">
+              <Button
+                variant="elevated"
+                size="lg"
+                onClick={cancelEdit}
+                disabled={isSavingHome}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="lg"
+                onClick={handleSaveHomeSpot}
+                disabled={isSavingHome}
+              >
+                {isSavingHome ? (
+                  <>
+                    <Spinner />
+                    Saving…
+                  </>
+                ) : (
+                  'Save home spot'
+                )}
+              </Button>
+            </div>
+          </>
+        )}
 
-      <Dialog open={showLocationPrompt} onOpenChange={setShowLocationPrompt}>
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Locate className="size-4 shrink-0" />
-              Enable location tracking?
-            </DialogTitle>
-            <DialogDescription>
-              Allow SeaProphet to use your location to show where you are on the
-              map and surface spots near you. You can turn this off anytime in
-              Settings.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <DialogClose render={<Button variant="outline" />}>
-              Not now
-            </DialogClose>
-            <Button
-              onClick={() => void handleEnableLocationTracking()}
-              disabled={isEnablingLocation}
-            >
-              {isEnablingLocation ? (
-                <>
-                  <Spinner />
-                  Enabling…
-                </>
-              ) : (
-                'Enable'
-              )}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        <Dialog open={showLocationPrompt} onOpenChange={setShowLocationPrompt}>
+          <DialogContent className="sm:max-w-sm">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <Locate className="size-4 shrink-0" />
+                Enable location tracking?
+              </DialogTitle>
+              <DialogDescription>
+                Allow SeaProphet to use your location to show where you are on
+                the map and surface spots near you. You can turn this off
+                anytime in Settings.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <DialogClose render={<Button variant="outline" />}>
+                Not now
+              </DialogClose>
+              <Button
+                onClick={() => void handleEnableLocationTracking()}
+                disabled={isEnablingLocation}
+              >
+                {isEnablingLocation ? (
+                  <>
+                    <Spinner />
+                    Enabling…
+                  </>
+                ) : (
+                  'Enable'
+                )}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </div>
     </div>
   )
 }

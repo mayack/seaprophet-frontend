@@ -1,11 +1,13 @@
 'use client'
 
 import React from 'react'
-import { Play, Pause, X } from 'lucide-react'
+import { Play, Pause } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Slider } from '@/components/ui/slider'
 
 interface WindTimelineProps {
+  /** Active layer's name for screen readers, e.g. "Wind". */
+  layerLabel: string
   isPlaying: boolean
   togglePlay: () => void
   bandIndex: number
@@ -14,8 +16,6 @@ interface WindTimelineProps {
   minBandIndex: number
   setBandIndex: (index: number) => void
   bandTime: string
-  /** Dismiss the timeline and turn the wind layer off. */
-  onClose: () => void
 }
 
 /** UTC ISO like "2026-07-12T09:00" → Date (frames are stored without the Z). */
@@ -41,11 +41,13 @@ function frameLabel(iso: string, isNow: boolean): string {
 }
 
 /**
- * Wind forecast timeline card: circular play/pause, title + selected-frame
- * date/time, and a scrubber. Drives the same band state as the map's particle
+ * Wind forecast timeline, laid flat in the top bar: play/pause, a scrubber,
+ * and the selected frame's day and time. The bar around it holds the layer
+ * icon and the close button. Drives the same band state as the map's particle
  * layer; starts at the "Now" frame (minBandIndex).
  */
 export function WindTimeline({
+  layerLabel,
   isPlaying,
   togglePlay,
   bandIndex,
@@ -53,62 +55,40 @@ export function WindTimeline({
   minBandIndex,
   setBandIndex,
   bandTime,
-  onClose,
 }: WindTimelineProps): React.JSX.Element {
   const maxIndex = Math.max(minBandIndex, bandCount - 1)
 
   const label = frameLabel(bandTime, bandIndex === minBandIndex)
 
-  // Thumb position along the track as a 0–1 fraction. The thumb is edge-aligned
-  // and 12px wide, so its center sits +6px in at 0% and −6px in at 100% — fold
-  // that into the tooltip's left offset so it stays centered on the thumb.
-  const span = maxIndex - minBandIndex
-  const fraction = span > 0 ? (bandIndex - minBandIndex) / span : 0
-  const thumbOffset = 6 - fraction * 12
-
   return (
-    <div className="pointer-events-auto flex w-full max-w-sm items-center gap-1 rounded-full bg-popover p-1 shadow-lg ring-1 ring-foreground/10">
+    <div className="flex w-full max-w-3xl items-center gap-2">
       <Button
         type="button"
         variant="ghost"
         size="icon-circle-sm"
         onClick={togglePlay}
-        aria-label={isPlaying ? 'Pause wind timeline' : 'Play wind timeline'}
+        aria-label={`${isPlaying ? 'Pause' : 'Play'} ${layerLabel.toLowerCase()} timeline`}
+        className="shrink-0"
       >
         {isPlaying ? <Pause /> : <Play />}
       </Button>
-      <div className="relative flex-1">
-        <Slider
-          value={[bandIndex]}
-          min={minBandIndex}
-          max={maxIndex}
-          step={1}
-          onValueChange={(value) => {
-            const next = Array.isArray(value) ? value[0] : value
-            setBandIndex(next)
-          }}
-          aria-label="Wind forecast time"
-        />
-        {/* Timestamp tooltip hanging below the track, tracking the thumb. The
-            arrow matches the app tooltip (size-2.5 rotate-45 bg-foreground). */}
-        <div
-          className="pointer-events-none absolute top-full z-10 mt-[14px] -translate-x-1/2 rounded-md bg-foreground px-2 py-1 text-2xs font-medium whitespace-nowrap text-background"
-          style={{ left: `calc(${fraction * 100}% + ${thumbOffset}px)` }}
-        >
-          <span className="absolute top-1 left-1/2 size-2.5 -translate-x-1/2 translate-y-[calc(-50%-2px)] rotate-45 rounded-[2px] bg-foreground" />
-          {label}
-        </div>
-      </div>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-circle-sm"
-        onClick={onClose}
-        aria-label="Close wind timeline"
-        className="shrink-0"
-      >
-        <X />
-      </Button>
+      <Slider
+        value={[bandIndex]}
+        min={minBandIndex}
+        max={maxIndex}
+        step={1}
+        onValueChange={(value) => {
+          const next = Array.isArray(value) ? value[0] : value
+          setBandIndex(next)
+        }}
+        aria-label={`${layerLabel} forecast time`}
+        className="flex-1"
+      />
+      {/* Selected frame, inline so nothing hangs out of the bar. Fixed width
+          so the slider doesn't resize as the label changes. */}
+      <span className="ml-2 w-16 shrink-0 text-left text-xs font-medium whitespace-nowrap tabular-nums">
+        {label}
+      </span>
     </div>
   )
 }
