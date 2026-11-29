@@ -12,18 +12,48 @@ import { withPolvoAuth } from './withPolvoAuth'
 // Server Action: the browser reaches it over GET, which runs in parallel and
 // can be aborted.
 
+/**
+ * Cache tags on every stored forecast, so a Sargo flush can expire them
+ * (POST /api/revalidate/forecast) instead of the page serving the old copy for
+ * up to 15 more minutes. Tagged by spot ID and by coordinates, so an entry is
+ * reachable whichever of the two the caller knows.
+ */
+export const FORECAST_CACHE_TAG = 'polvo-forecast'
+
+export function forecastSpotTag(spotId: number | string): string {
+  return `${FORECAST_CACHE_TAG}:spot:${spotId}`
+}
+
+/** `Number(...)` so "37.00229" and 37.00229 give the same tag. */
+export function forecastCoordsTag(
+  lat: number | string,
+  lon: number | string
+): string {
+  return `${FORECAST_CACHE_TAG}:coords:${Number(lat)},${Number(lon)}`
+}
+
+function forecastTags(params: ForecastParams): string[] {
+  const tags = [FORECAST_CACHE_TAG, forecastCoordsTag(params.lat, params.lon)]
+  if (params.spotId !== undefined) tags.push(forecastSpotTag(params.spotId))
+  return tags
+}
+
 // Cached by the request params rather than by the fetch: Next keys a cached
 // fetch on all its headers, and the Polvo bearer token is per server instance
 // and rotates, so fetch-level caching almost never hit. A rejected call is
-// never stored, so a transient failure isn't pinned for the TTL.
-const cachedForecast = unstable_cache(
-  (params: ForecastParams): Promise<ForecastResponse> =>
-    withPolvoAuth((token) =>
-      polvoClient.getForecast(params.lat, params.lon, params, token)
-    ),
-  ['polvo-forecast'],
-  { revalidate: 900 }
-)
+// never stored, so a transient failure isn't pinned for the TTL. Built per
+// call because the tags depend on the spot; the cache key is the key parts
+// plus the params, so entries are shared across calls as before.
+function cachedForecast(params: ForecastParams): Promise<ForecastResponse> {
+  return unstable_cache(
+    (p: ForecastParams): Promise<ForecastResponse> =>
+      withPolvoAuth((token) =>
+        polvoClient.getForecast(p.lat, p.lon, p, token)
+      ),
+    ['polvo-forecast'],
+    { revalidate: 900, tags: forecastTags(params) }
+  )(params)
+}
 
 /** Fixed key order so equal params always produce the same cache key. */
 function cacheKeyParams(params: ForecastParams): ForecastParams {
