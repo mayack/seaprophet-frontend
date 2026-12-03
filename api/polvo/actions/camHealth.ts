@@ -1,6 +1,6 @@
 'use server'
 
-import { getCurrentUser } from '@/api/sargo/actions/auth'
+import { getCurrentUser } from '@/api/sargo/session'
 import { isDevModeActive } from '@/lib/userSettings'
 import { getErrorMessage } from '@/utils/error'
 import { polvoClient } from '../client'

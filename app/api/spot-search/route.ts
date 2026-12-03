@@ -1,5 +1,5 @@
 import type { NextRequest, NextResponse } from 'next/server'
-import { getCurrentUser } from '@/api/sargo/actions/auth'
+import { getCurrentUser } from '@/api/sargo/session'
 import { searchSpotSummaries } from '@/api/sargo/spots'
 import { jsonResponse, unauthenticatedResponse } from '@/lib/server/apiRoute'
 import { getErrorMessage } from '@/utils/error'

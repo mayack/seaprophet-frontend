@@ -1,6 +1,6 @@
 import type { NextRequest, NextResponse } from 'next/server'
 import { extractWebcamUrl } from '@/api/polvo/webcam'
-import { getCurrentUser } from '@/api/sargo/actions/auth'
+import { getCurrentUser } from '@/api/sargo/session'
 import { jsonResponse, unauthenticatedResponse } from '@/lib/server/apiRoute'
 
 /**

@@ -1,7 +1,7 @@
 import type { NextRequest, NextResponse } from 'next/server'
 import { getForecast } from '@/api/polvo/forecast'
 import type { ForecastParams } from '@/api/polvo/interfaces/forecast'
-import { getCurrentUser } from '@/api/sargo/actions/auth'
+import { getCurrentUser } from '@/api/sargo/session'
 import { normalizeWebcams } from '@/api/sargo/interfaces/webcam'
 import { lookupSpot, parseSpotId } from '@/api/sargo/spots'
 import {

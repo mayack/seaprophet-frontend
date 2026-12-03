@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from 'next'
 import { Inter } from 'next/font/google'
 import '../globals.css'
-import { getCurrentUser } from '@/api/sargo/actions/auth'
+import { getCurrentUser } from '@/api/sargo/session'
 import { UserProvider } from '@/contexts/UserContext'
 import { ThemeProvider } from '@/contexts/ThemeContext'
 import { SpotIndexPreloader } from '@/components/common/SpotIndexPreloader'
@@ -36,11 +36,12 @@ export const viewport: Viewport = {
  * Authenticated layout — auth gate.
  *
  * `getCurrentUser()` requires the Sargo JWT cookie, then reads the user
- * from the TOKEN_SARGO_OPTIONS cookie; it only calls Sargo (/users/me)
- * when that cookie is missing or unreadable. The edge proxy checks the
- * JWT's shape and expiry, not its signature. So neither verifies the
- * token against Sargo on a normal request: a token revoked in Sargo keeps
- * working until it expires or the user signs out.
+ * from the TOKEN_SARGO_OPTIONS cookie, which is HMAC-signed together with
+ * that JWT (api/sargo/cookies.ts), so it can't be hand-written. When that
+ * cookie is missing or fails the check it calls Sargo (/users/me), which
+ * verifies the token. The edge proxy checks only the JWT's shape and
+ * expiry. A token revoked in Sargo still keeps working until the signed
+ * snapshot expires (30 min) or the user signs out.
  *
  * The map shell (map + spot panel) lives in the nested `(map)`
  * layout, so it's scoped to the map routes and persists across them.

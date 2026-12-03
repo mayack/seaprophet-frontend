@@ -38,21 +38,51 @@ function forecastTags(params: ForecastParams): string[] {
   return tags
 }
 
+const REVALIDATE_SECONDS = 900
+
+// unstable_cache is stale-while-revalidate: once an entry passes `revalidate`,
+// the NEXT read still gets the old copy (and kicks off a background refresh).
+// For a spot nobody opened in a day that meant serving yesterday's forecast,
+// starting on yesterday's date, until a reload picked up the refreshed entry.
+// Past this age the cached copy is ignored and Polvo is asked directly; the
+// read has already queued the background refresh, so the cache catches up.
+const MAX_SERVED_AGE_MS = 2 * REVALIDATE_SECONDS * 1000
+
+/** What's stored: the forecast plus when WE fetched it (Polvo's `_meta.cachedAt`
+ * is its own cache time, which can be old in a fresh response). */
+interface StoredForecast {
+  forecast: ForecastResponse
+  storedAt: number
+}
+
+function fetchForecast(p: ForecastParams): Promise<ForecastResponse> {
+  return withPolvoAuth((token) =>
+    polvoClient.getForecast(p.lat, p.lon, p, token)
+  )
+}
+
 // Cached by the request params rather than by the fetch: Next keys a cached
 // fetch on all its headers, and the Polvo bearer token is per server instance
 // and rotates, so fetch-level caching almost never hit. A rejected call is
 // never stored, so a transient failure isn't pinned for the TTL. Built per
 // call because the tags depend on the spot; the cache key is the key parts
-// plus the params, so entries are shared across calls as before.
-function cachedForecast(params: ForecastParams): Promise<ForecastResponse> {
-  return unstable_cache(
-    (p: ForecastParams): Promise<ForecastResponse> =>
-      withPolvoAuth((token) =>
-        polvoClient.getForecast(p.lat, p.lon, p, token)
-      ),
-    ['polvo-forecast'],
-    { revalidate: 900, tags: forecastTags(params) }
+// plus the params, so entries are shared across calls as before. ("-v2": the
+// stored shape gained `storedAt`; old entries are simply never read.)
+async function cachedForecast(
+  params: ForecastParams
+): Promise<ForecastResponse> {
+  const stored = await unstable_cache(
+    async (p: ForecastParams): Promise<StoredForecast> => ({
+      forecast: await fetchForecast(p),
+      storedAt: Date.now(),
+    }),
+    ['polvo-forecast-v2'],
+    { revalidate: REVALIDATE_SECONDS, tags: forecastTags(params) }
   )(params)
+
+  const age = Date.now() - (stored?.storedAt ?? 0)
+  if (stored?.forecast && age <= MAX_SERVED_AGE_MS) return stored.forecast
+  return fetchForecast(params)
 }
 
 /** Fixed key order so equal params always produce the same cache key. */

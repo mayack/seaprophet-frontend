@@ -19,9 +19,9 @@ import {
  *   - Is therefore NOT the source of truth for "is the user signed in?".
  *
  * `app/(authenticated)/layout.tsx` is the gate that decides "signed in",
- * via `getCurrentUser()` — but that reads the user from a cookie and only
- * calls Sargo when the cookie is missing, so it doesn't verify the token
- * either. Treat this proxy as cheap pre-filtering only.
+ * via `getCurrentUser()`, which trusts only a server-signed user snapshot
+ * bound to this JWT and otherwise asks Sargo. Treat this proxy as cheap
+ * pre-filtering only.
  */
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   const { pathname } = request.nextUrl
