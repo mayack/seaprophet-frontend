@@ -1,4 +1,5 @@
 import type mapboxgl from 'mapbox-gl'
+import type { FieldFillStyle } from './fieldFill'
 
 /**
  * Windy-style animated particles as a Canvas2D overlay, for any flow field
@@ -10,8 +11,10 @@ import type mapboxgl from 'mapbox-gl'
  * track pans/zooms and work under any projection — including globe, which
  * killed the Mapbox raster-particle attempt.
  *
- * Each particle draws a short tail from its own recent positions, and the
- * canvas is cleared and redrawn from scratch every frame. This replaced the
+ * A field picks its look (ParticleStyle): wind draws streaks, swell draws
+ * short wave crests with no tail. A streak is a short tail drawn from the
+ * particle's own recent positions, and the canvas is cleared and redrawn
+ * from scratch every frame. This replaced the
  * classic "fade the whole canvas a little each frame" trick, which can't be
  * made clean on an 8-bit canvas: once a pixel's alpha drops to ~7/255,
  * keeping 93% of it rounds straight back up, so every path a particle ever
@@ -27,6 +30,10 @@ import type mapboxgl from 'mapbox-gl'
  */
 
 const LINE_WIDTH = 1.1
+// Crests: half-length of the line across the direction of travel. Kept
+// straight: bowing the middle forward made a chevron, which read as birds
+// or planes flying rather than waves.
+const CREST_HALF_PX = 3
 // Tail: one stored position every TRAIL_STEP frames, TRAIL_POINTS of them, so
 // a tail spans ~TRAIL_POINTS × TRAIL_STEP frames of travel (about as long as
 // the old fading trails looked).
@@ -36,12 +43,6 @@ const TRAIL_STEP = 2
 // Only the newest few are re-projected and drawn then; the full tail comes
 // back on the first frame after the move.
 const MOVING_TRAIL_POINTS = 3
-// Lifetime in frames, randomised per particle so respawns don't pulse.
-const MIN_LIFE_FRAMES = 60
-const MAX_LIFE_FRAMES = 120
-// Fade a particle in after it spawns and out before it dies, so neither pops.
-const FADE_IN_FRAMES = 8
-const FADE_OUT_FRAMES = 15
 // Alpha is quantised into this many levels to batch strokes.
 const ALPHA_LEVELS = 6
 // Target on-screen speed: a fresh ~8 m/s breeze moves ~1.4 px/frame. The
@@ -59,15 +60,47 @@ const MIN_TAIL_PX = 2
 // A single frame's step longer than this is a wrap (antimeridian, globe
 // horizon), not motion: respawn rather than draw a line across the screen.
 const MAX_STEP_PX = 20
-// One particle per this many CSS px² of canvas (≈260 on a 1440×900 viewport).
-const PX_PER_PARTICLE = 5000
 const MAX_PARTICLES = 6000
+// Below this visibility (see setVisibility) a particle is as good as hidden:
+// respawn it somewhere it shows rather than spend it on an invisible spot.
+const MIN_VISIBILITY = 0.05
 // Device-pixel ratio is capped: 3× phones would quadruple fill cost for no
 // visible gain on 1px lines.
 const MAX_DPR = 2
 
 /** Colour ramp entry: [min value, r, g, b, alpha at the head of the tail]. */
 export type ColorStop = [number, number, number, number, number]
+
+/** How a field's particles look and move. */
+export interface ParticleStyle {
+  /**
+   * 'streak': a fading tail traced from the particle's recent positions
+   * (wind). 'crest': a short straight line across the flow with no tail,
+   * like a wave front (swell).
+   */
+  shape: 'streak' | 'crest'
+  /** On-screen speed relative to the wind's (1 = 8 m/s → 1.4 px/frame). */
+  speedScale: number
+  /** One particle per this many CSS px² of canvas. */
+  pxPerParticle: number
+  /** Lifetime in frames, randomised per particle so respawns don't pulse. */
+  minLifeFrames: number
+  maxLifeFrames: number
+  /** Fade in after spawning and out before dying, so neither pops. */
+  fadeInFrames: number
+  fadeOutFrames: number
+}
+
+/** The wind look, and the default: ≈260 streaks on a 1440×900 viewport. */
+const STREAK_STYLE: ParticleStyle = {
+  shape: 'streak',
+  speedScale: 1,
+  pxPerParticle: 5000,
+  minLifeFrames: 60,
+  maxLifeFrames: 120,
+  fadeInFrames: 8,
+  fadeOutFrames: 15,
+}
 
 /** A field at one point: velocity (m/s east, north) and the colour value. */
 export interface FieldSample {
@@ -89,6 +122,16 @@ export interface ParticleField {
   minSpeed: number
   /** False where particles may not be. Omitted: allowed everywhere. */
   allows?: (lon: number, lat: number) => boolean
+  /**
+   * How open a point is to the field, 0..1, varying smoothly across the
+   * edge that `allows` draws (e.g. the coast). The fill uses it to draw
+   * that edge smoothly. Omitted: `allows` as 0 or 1.
+   */
+  coverage?: (lon: number, lat: number) => number
+  /** Omitted: wind-style streaks. */
+  style?: ParticleStyle
+  /** A colour fill under the particles, keyed by value (see fieldFill.ts). */
+  fill?: FieldFillStyle
 }
 
 /** strokeStyle per (colour, alpha level). */
@@ -131,15 +174,25 @@ interface Particle {
   xEpoch: number
   dx: number
   dy: number
+  // 0..1, from setVisibility at the particle's position; scales its opacity.
+  shown: number
 }
+
+/**
+ * How visible a point is, 0..1, or null where it isn't known (e.g. outside
+ * the area the fill last painted).
+ */
+export type VisibilityFn = (lon: number, lat: number) => number | null
 
 export class ParticleEngine {
   private map: mapboxgl.Map
   private canvas: HTMLCanvasElement
   private ctx: CanvasRenderingContext2D
   private field: ParticleField | null = null
+  private style: ParticleStyle = STREAK_STYLE
   private bucketStyles: string[] = []
   private frame: Uint8Array | null = null
+  private visibility: VisibilityFn | null = null
   // Cross-fade state: while blending, samples lerp prevFrame -> frame so a
   // timeline step reshapes the flow smoothly instead of snapping.
   private prevFrame: Uint8Array | null = null
@@ -189,6 +242,7 @@ export class ParticleEngine {
 
   setField(field: ParticleField, frame: Uint8Array): void {
     this.field = field
+    this.style = field.style ?? STREAK_STYLE
     this.bucketStyles = bucketStyles(field.colorStops)
     this.buckets = this.bucketStyles.map(() => [])
     this.frame = frame
@@ -196,6 +250,15 @@ export class ParticleEngine {
     // Reseed: particles placed before the field arrived may sit where it
     // doesn't allow them.
     this.seed()
+  }
+
+  /**
+   * Tie particles to something drawn under them (the swell fill): they only
+   * live where it shows, and fade with it, so none drift past the coloured
+   * water into its fade or onto the coast. Null: everywhere `allows`.
+   */
+  setVisibility(fn: VisibilityFn | null): void {
+    this.visibility = fn
   }
 
   setFrame(frame: Uint8Array, transitionMs = 0): void {
@@ -235,7 +298,7 @@ export class ParticleEngine {
   private particleTarget(): number {
     return Math.min(
       MAX_PARTICLES,
-      Math.round((this.width * this.height) / PX_PER_PARTICLE)
+      Math.round((this.width * this.height) / this.style.pxPerParticle)
     )
   }
 
@@ -258,6 +321,7 @@ export class ParticleEngine {
       xEpoch: this.epoch,
       dx: 0,
       dy: 0,
+      shown: 1,
     }
     this.respawn(p)
     // Stagger ages at seed so the first wave doesn't die all at once.
@@ -283,9 +347,10 @@ export class ParticleEngine {
       }
     }
     p.age = 0
+    const { minLifeFrames, maxLifeFrames } = this.style
     p.life = placed
-      ? MIN_LIFE_FRAMES +
-        Math.floor(Math.random() * (MAX_LIFE_FRAMES - MIN_LIFE_FRAMES))
+      ? minLifeFrames +
+        Math.floor(Math.random() * (maxLifeFrames - minLifeFrames))
       : 0
     p.count = 0
     p.head = -1
@@ -296,6 +361,7 @@ export class ParticleEngine {
     p.xEpoch = this.epoch
     p.dx = 0
     p.dy = 0
+    p.shown = placed ? this.placeAt(p.lon, p.lat) : 0
   }
 
   private seed(): void {
@@ -314,11 +380,29 @@ export class ParticleEngine {
     return t
   }
 
-  /** Somewhere the field has data and allows particles. */
+  /** 0..1 per setVisibility; null where it's unset or doesn't know. */
+  private visibleAt(lon: number, lat: number): number | null {
+    return this.visibility?.(lon, lat) ?? null
+  }
+
+  /**
+   * Whether a particle may be at a point, and how visible it is there. Where
+   * setVisibility knows the answer it decides alone: the fill follows the
+   * map's own coastline, which the field's coarse `allows` mask can't, and
+   * would wrongly keep particles off a strip of real sea.
+   */
+  private placeAt(lon: number, lat: number): number {
+    const shown = this.visibleAt(lon, lat)
+    if (shown !== null) return shown < MIN_VISIBILITY ? 0 : shown
+    const allows = this.field?.allows
+    return !allows || allows(lon, lat) ? 1 : 0
+  }
+
+  /** Somewhere the field has data, allows particles, and they'd show. */
   private canOccupy(lon: number, lat: number): boolean {
     const field = this.field
     if (!field || !this.frame) return true
-    if (field.allows && !field.allows(lon, lat)) return false
+    if (this.placeAt(lon, lat) === 0) return false
     return field.sample(this.frame, lon, lat) !== null
   }
 
@@ -367,7 +451,8 @@ export class ParticleEngine {
     p.lat += (v * dt) / 111320
     p.lon += (u * dt) / (111320 * Math.max(0.1, Math.cos(latRad)))
     p.lat = Math.max(-89.9, Math.min(89.9, p.lat))
-    if (field.allows && !field.allows(p.lon, p.lat)) {
+    p.shown = this.placeAt(p.lon, p.lat)
+    if (p.shown === 0) {
       this.respawn(p)
       return false
     }
@@ -386,8 +471,8 @@ export class ParticleEngine {
     p.x = to.x
     p.y = to.y
 
-    // Store a tail point every TRAIL_STEP frames.
-    if (p.age % TRAIL_STEP === 0) {
+    // Store a tail point every TRAIL_STEP frames (crests have no tail).
+    if (this.style.shape === 'streak' && p.age % TRAIL_STEP === 0) {
       p.head = (p.head + 1) % TRAIL_POINTS
       p.tLon[p.head] = p.lon
       p.tLat[p.head] = p.lat
@@ -409,7 +494,8 @@ export class ParticleEngine {
       (156543.03 * Math.cos((center.lat * Math.PI) / 180)) /
       Math.pow(2, this.map.getZoom())
     // Seconds of advection per animation frame to hit the target speed.
-    const dt = (TARGET_PX_PER_FRAME_AT_8MS * metersPerPixel) / 8
+    const dt =
+      (TARGET_PX_PER_FRAME_AT_8MS * this.style.speedScale * metersPerPixel) / 8
 
     const target = this.particleTarget()
     if (this.particles.length > target) this.particles.length = target
@@ -420,7 +506,8 @@ export class ParticleEngine {
     const blend = this.blendT()
     for (const p of this.particles) {
       if (!this.advance(p, dt, blend)) continue
-      this.collectTail(p)
+      if (this.style.shape === 'crest') this.collectCrest(p)
+      else this.collectTail(p)
     }
 
     ctx.lineWidth = LINE_WIDTH
@@ -438,14 +525,42 @@ export class ParticleEngine {
     }
   }
 
+  /**
+   * 0..1 opacity: fade in after spawn, out before death, and with whatever
+   * it's drawn over (setVisibility).
+   */
+  private lifeFade(p: Particle): number {
+    return (
+      Math.min(
+        1,
+        p.age / this.style.fadeInFrames,
+        (p.life - p.age) / this.style.fadeOutFrames
+      ) * p.shown
+    )
+  }
+
+  /** Queue a crest: a short line across the particle's direction of travel. */
+  private collectCrest(p: Particle): void {
+    const life = this.lifeFade(p)
+    if (life <= 0) return
+    const len = Math.hypot(p.dx, p.dy)
+    if (len === 0) return
+    // Perpendicular to the step (dx, dy).
+    const hx = (-p.dy / len) * CREST_HALF_PX
+    const hy = (p.dx / len) * CREST_HALF_PX
+    this.queue(
+      p.color * ALPHA_LEVELS,
+      life,
+      p.x - hx,
+      p.y - hy,
+      p.x + hx,
+      p.y + hy
+    )
+  }
+
   /** Queue a particle's tail segments into the colour/alpha buckets. */
   private collectTail(p: Particle): void {
-    // Fade in after spawn, out before death.
-    const life = Math.min(
-      1,
-      p.age / FADE_IN_FRAMES,
-      (p.life - p.age) / FADE_OUT_FRAMES
-    )
+    const life = this.lifeFade(p)
     if (life <= 0) return
 
     // Re-project cached tail points when the camera changed. While moving,

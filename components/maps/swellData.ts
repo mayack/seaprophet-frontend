@@ -1,6 +1,7 @@
 import { CONFIG } from '@/constants/config'
 import type { LandMask } from '@/lib/landMask'
-import type { ColorStop, ParticleField } from './particleEngine'
+import type { FieldFillStyle } from './fieldFill'
+import type { ColorStop, ParticleField, ParticleStyle } from './particleEngine'
 
 /**
  * Client for polvo's swell-field endpoints (see polvo swellFieldService),
@@ -52,28 +53,52 @@ export async function fetchSwellFrame(
   }
 }
 
-// Keyed by swell height (m): calm blues through to reds and violets for big
-// swell, so it reads differently from the wind ramp at a glance.
+// The water itself is coloured by swell height (see fieldFill.ts): deep
+// blue for flat, through violet, to magenta and red for big swell.
+const SWELL_FILL: FieldFillStyle = {
+  opacity: 0.7,
+  colorStops: [
+    [0, 30, 60, 140],
+    [0.5, 40, 90, 180],
+    [1, 50, 120, 210],
+    [1.5, 80, 110, 220],
+    [2, 120, 90, 210],
+    [3, 170, 70, 190],
+    [4, 205, 60, 150],
+    [6, 220, 50, 90],
+    [9, 170, 30, 50],
+  ],
+}
+
+// The crests are a faint white texture over that fill, a little brighter
+// where the swell is bigger; the fill carries the height.
 const SWELL_COLOR_STOPS: ColorStop[] = [
-  [0, 120, 150, 190, 0.8],
-  [0.5, 80, 160, 220, 0.85],
-  [1, 40, 180, 200, 0.9],
-  [1.5, 60, 190, 140, 0.9],
-  [2, 150, 200, 70, 0.9],
-  [3, 230, 190, 50, 0.95],
-  [4, 240, 130, 40, 0.95],
-  [6, 220, 60, 60, 1],
-  [8, 180, 60, 150, 1],
+  [0, 255, 255, 255, 0.35],
+  [1, 255, 255, 255, 0.5],
+  [2, 255, 255, 255, 0.65],
+  [4, 255, 255, 255, 0.8],
 ]
 
 // Deep-water group speed is g·T / 4π ≈ 0.78 m/s per second of period: the
-// speed swell energy actually travels at, and conveniently in the same
-// range as wind (a 10 s swell moves ~8 m/s), so it animates at a similar pace.
+// speed swell energy actually travels at. Longer-period swell moves faster.
 const GROUP_SPEED_PER_SECOND = 0.78
 
+// Many short crests across the swell, drifting slowly and fading in and out,
+// so it reads as sea rather than air. A 10 s swell (~8 m/s) drifts at an
+// eighth of the wind's on-screen pace, ~10 px/s.
+const SWELL_STYLE: ParticleStyle = {
+  shape: 'crest',
+  speedScale: 0.12,
+  pxPerParticle: 1400,
+  minLifeFrames: 120,
+  maxLifeFrames: 240,
+  fadeInFrames: 40,
+  fadeOutFrames: 50,
+}
+
 /**
- * The swell field for the particle engine: particles travel with the swell,
- * at its group speed, coloured by height, and stay off land.
+ * The swell field: the water coloured by height, with crests drifting
+ * along the swell at a scaled-down group speed, kept off land.
  */
 export function createSwellField(
   meta: SwellFieldMeta,
@@ -83,9 +108,12 @@ export function createSwellField(
   const unit = (b: number): number => (b / 254) * 2 - 1
 
   return {
+    style: SWELL_STYLE,
+    fill: SWELL_FILL,
     colorStops: SWELL_COLOR_STOPS,
     minSpeed: 0.1,
     allows: mask ? (lon, lat) => !mask.isLand(lon, lat) : undefined,
+    coverage: mask ? (lon, lat) => 1 - mask.landFraction(lon, lat) : undefined,
     sample(frame, lon, lat) {
       let x = (((lon - meta.lon0) % 360) + 360) % 360
       let y = (meta.lat0 - lat) / meta.step

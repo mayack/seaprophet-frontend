@@ -70,6 +70,7 @@ import {
 } from '@/hooks/useMapViewMemory'
 import { useMapInitialCenter } from '@/hooks/useMapInitialCenter'
 import { spotsCache } from '@/components/maps/utils'
+import { ZoomDebugBadge } from '@/components/maps/ZoomDebugBadge'
 import { getSpotIdFromRoute } from '@/lib/spotNavigation'
 import {
   syncActiveSpotPinState,
@@ -506,6 +507,9 @@ export function MapNavigator({
         />
 
         {homeSpotOverlay}
+
+        {/* TEMPORARY: zoom + coast-fade readout for tuning the swell fill. */}
+        <ZoomDebugBadge map={map} />
 
         {!isEditing && (
           <TooltipProvider>

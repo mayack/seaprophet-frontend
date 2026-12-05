@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type mapboxgl from 'mapbox-gl'
 import { ParticleEngine, type ParticleField } from './particleEngine'
+import { FieldFill } from './fieldFill'
 import { createWindField, fetchWindFrame, fetchWindMeta } from './windData'
 import { createSwellField, fetchSwellFrame, fetchSwellMeta } from './swellData'
 import { loadLandMask } from '@/lib/landMask'
@@ -58,8 +59,8 @@ const SOURCES: Record<MapLayer, LayerSource> = {
         : null
     },
     fetchFrame: fetchSwellFrame,
-    // 6h frames, so a little slower per frame: 7 days in ~56 s.
-    playIntervalMs: 2000,
+    // 6h frames, played slowly so the sea doesn't churn: 7 days in ~84 s.
+    playIntervalMs: 3000,
   },
 }
 
@@ -106,6 +107,8 @@ export function useMapLayer(
   const [isPlaying, setIsPlaying] = useState(false)
 
   const engineRef = useRef<ParticleEngine | null>(null)
+  // The colour fill under the particles, for layers that have one (swell).
+  const fillRef = useRef<FieldFill | null>(null)
   const framesRef = useRef(new Map<string, Uint8Array>())
   // Guards against a slow frame fetch landing after the user scrubbed on.
   const wantedFrameRef = useRef(0)
@@ -128,6 +131,7 @@ export function useMapLayer(
 
     const engine = new ParticleEngine(map)
     engineRef.current = engine
+    let fill: FieldFill | null = null
 
     void (async () => {
       const loaded = await SOURCES[activeLayer].load()
@@ -140,12 +144,22 @@ export function useMapLayer(
       wantedFrameRef.current = start
       setBandIndexState(start)
       engine.setField(loaded.field, frame)
+      if (loaded.field.fill) {
+        const created = new FieldFill(map, loaded.field, loaded.field.fill)
+        fill = created
+        fillRef.current = created
+        // Crests live only where the fill shows, and fade with it.
+        engine.setVisibility((lon, lat) => created.opacityAt(lon, lat))
+        created.setFrame(frame)
+      }
     })()
 
     return (): void => {
       cancelled = true
       engine.destroy()
       engineRef.current = null
+      fill?.destroy()
+      fillRef.current = null
       setIsPlaying(false)
       setTimes(null)
     }
@@ -169,8 +183,10 @@ export function useMapLayer(
         const next = current + 1 > count - 1 ? minBandIndex : current + 1
         wantedFrameRef.current = next
         void loadFrame(layer, next).then((frame) => {
-          if (frame && wantedFrameRef.current === next)
+          if (frame && wantedFrameRef.current === next) {
             engineRef.current?.setFrame(frame, playIntervalMs)
+            fillRef.current?.setFrame(frame, playIntervalMs)
+          }
         })
         return next
       })
@@ -188,8 +204,10 @@ export function useMapLayer(
       setBandIndexState(clamped)
       wantedFrameRef.current = clamped
       void loadFrame(activeLayer, clamped).then((frame) => {
-        if (frame && wantedFrameRef.current === clamped)
+        if (frame && wantedFrameRef.current === clamped) {
           engineRef.current?.setFrame(frame, SCRUB_TRANSITION_MS)
+          fillRef.current?.setFrame(frame, SCRUB_TRANSITION_MS)
+        }
       })
     },
     [activeLayer, times, minBandIndex, loadFrame]
