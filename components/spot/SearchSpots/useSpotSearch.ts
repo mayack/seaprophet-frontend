@@ -63,16 +63,12 @@ export function useSpotSearch(): {
   query: string
   onInputValueChange: (value: string) => void
   rows: SpotSearchRow[]
-  /** Favorite spots as geo rows, shown when the query is empty. */
-  favoriteRows: SpotSearchRow[]
   isLoading: boolean
   error: string | null
   spotCount: number | null
   clearSearch: () => void
 } {
   const spotIndex = useSpotIndex()
-  const { userData } = useUser()
-  const favoriteIds = userData.settings.favorites
   const [query, setQuery] = useState('')
   const [spots, setSpots] = useState<SearchResultSpot[]>([])
   const [isLoading, setIsLoading] = useState(false)
@@ -174,10 +170,30 @@ export function useSpotSearch(): {
     return toGeoRows(displayedSpots)
   }, [displayedSpots, query])
 
-  // Favorites are an ordered ID list in user settings; resolve them against the
-  // in-memory index (no network) and group them the same way as search results.
-  const favoriteRows = useMemo<SpotSearchRow[]>(() => {
-    if (!spotIndex || !favoriteIds?.length) return []
+  return {
+    query,
+    onInputValueChange,
+    rows,
+    isLoading: Boolean(query.trim()) && isLoading,
+    error: query.trim() ? error : null,
+    spotCount: spotIndex?.count ?? null,
+    clearSearch,
+  }
+}
+
+/**
+ * The user's favorite spots as geo rows. Favorites are an ordered ID list in
+ * user settings; resolve them against the in-memory index (no network) and
+ * group them the same way as search results. Null until the index loads.
+ */
+export function useFavoriteRows(): SpotSearchRow[] | null {
+  const spotIndex = useSpotIndex()
+  const { userData } = useUser()
+  const favoriteIds = userData.settings.favorites
+
+  return useMemo<SpotSearchRow[] | null>(() => {
+    if (!spotIndex) return null
+    if (!favoriteIds?.length) return []
     const spots: SearchResultSpot[] = []
     for (const id of favoriteIds) {
       const entry = spotIndex.byId.get(id)
@@ -185,15 +201,4 @@ export function useSpotSearch(): {
     }
     return toGeoRows(spots)
   }, [spotIndex, favoriteIds])
-
-  return {
-    query,
-    onInputValueChange,
-    rows,
-    favoriteRows,
-    isLoading: Boolean(query.trim()) && isLoading,
-    error: query.trim() ? error : null,
-    spotCount: spotIndex?.count ?? null,
-    clearSearch,
-  }
 }

@@ -4,31 +4,18 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { usePathname } from 'next/navigation'
 import type { DialogRoot } from '@base-ui/react/dialog'
-import { Heart, HeartCrack, Search, Video, X } from 'lucide-react'
-import { toast } from 'sonner'
-import { toggleFavorite } from '@/api/sargo/actions/user'
-import { useUser } from '@/contexts/UserContext'
-import { recoverFromDeploySkew } from '@/lib/recoverFromDeploySkew'
+import { Search, Video } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Command,
   CommandDialog,
   CommandEmpty,
   CommandGroup,
-  CommandInput,
   CommandItem,
   CommandList,
   CommandShortcut,
 } from '@/components/ui/command'
 import { Kbd, KbdGroup } from '@/components/ui/kbd'
-import { Avatar, AvatarFallback } from '@/components/ui/avatar'
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '@/components/ui/empty'
 import {
   Tooltip,
   TooltipContent,
@@ -43,6 +30,7 @@ import {
   type SpotSearchRow,
   useSpotSearch,
 } from './useSpotSearch'
+import { SearchBar } from './SearchBar'
 import { cn } from '@/lib/utils'
 
 /** Ignore sloppy touch outside-press that fires on the same tap as open. */
@@ -61,13 +49,10 @@ function SpotSearchCommand({
   query,
   onInputValueChange,
   rows,
-  favoriteRows,
   isLoading,
   error,
   spotCount,
   onSelect,
-  onRemoveFavorite,
-  removingFavoriteId,
   isMobile,
 }: {
   inputRef: React.RefObject<HTMLInputElement | null>
@@ -75,24 +60,13 @@ function SpotSearchCommand({
   query: string
   onInputValueChange: (value: string) => void
   rows: SpotSearchRow[]
-  favoriteRows: SpotSearchRow[]
   isLoading: boolean
   error: string | null
   spotCount: number | null
   onSelect: (spot: SearchResultSpot) => void
-  onRemoveFavorite: (spot: SearchResultSpot) => void
-  removingFavoriteId: number | null
   isMobile: boolean
 }): React.JSX.Element {
   const hasQuery = query.trim().length > 0
-  // With no query, the list shows favorites instead of search results. Wait
-  // for the spot index (spotCount) so the empty state doesn't flash on load.
-  const showFavorites = !hasQuery && spotCount !== null
-  const listRows = hasQuery ? rows : favoriteRows
-  // favoriteRows mixes in country/region header rows; count spots only.
-  const favoriteCount = favoriteRows.filter(
-    (row) => row.kind !== 'header'
-  ).length
   const emptyPrompt =
     spotCount !== null
       ? `${spotCount.toLocaleString()} spots available`
@@ -110,7 +84,11 @@ function SpotSearchCommand({
             row.level === 'country' && 'mt-2 font-semibold text-foreground'
           )}
         >
-          {row.emoji && <span aria-hidden>{row.emoji}</span>}
+          {row.emoji && (
+            <span aria-hidden className="text-base leading-none">
+              {row.emoji}
+            </span>
+          )}
           {row.label}
         </div>
       )
@@ -122,29 +100,9 @@ function SpotSearchCommand({
         onSelect={() => onSelect(row.item)}
       >
         {row.item.name}
-        {/* One trailing shortcut slot: CommandItem appends a hidden ml-auto
-            check icon unless a shortcut is present, which would otherwise
-            split the free space and strand the X mid-row. */}
-        {(row.item.webcam || !hasQuery) && (
-          <CommandShortcut className="flex items-center gap-1 tracking-normal">
-            {row.item.webcam && <Video strokeWidth={1.5} />}
-            {!hasQuery && (
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={`Remove ${row.item.name} from favorites`}
-                disabled={removingFavoriteId === row.item.id}
-                className="text-muted-foreground hover:text-foreground"
-                // Don't let the click (or its pointerdown) select the row.
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  onRemoveFavorite(row.item)
-                }}
-              >
-                <X />
-              </Button>
-            )}
+        {row.item.webcam && (
+          <CommandShortcut className="flex items-center tracking-normal">
+            <Video strokeWidth={1.5} />
           </CommandShortcut>
         )}
       </CommandItem>
@@ -154,15 +112,12 @@ function SpotSearchCommand({
   return (
     <Command
       shouldFilter={false}
-      className={isMobile ? 'h-auto w-full' : undefined}
+      // p-0: the input bar runs edge to edge; the list carries the inset.
+      className={cn('p-0', isMobile && 'h-auto w-full')}
     >
-      <CommandInput
+      <SearchBar
         ref={inputRef}
-        placeholder={
-          spotCount !== null
-            ? `Search ${spotCount.toLocaleString()} spots...`
-            : placeholder
-        }
+        placeholder={placeholder}
         value={query}
         onValueChange={onInputValueChange}
         inputMode="search"
@@ -170,60 +125,33 @@ function SpotSearchCommand({
         autoComplete="off"
       />
       <CommandList
-        className={
-          isMobile && (hasQuery || showFavorites)
-            ? 'max-h-[calc(var(--search-dialog-max)-2.5rem)]'
-            : undefined
-        }
+        className={cn(
+          'px-1 pb-1',
+          // 3rem = the SearchBar (h-12) above the list.
+          isMobile && hasQuery && 'max-h-[calc(var(--search-dialog-max)-3rem)]'
+        )}
       >
-        {!showFavorites && (
-          <CommandEmpty className="text-muted-foreground">
-            {hasQuery
-              ? isLoading
-                ? 'Searching...'
-                : (error ?? 'No spots found')
-              : emptyPrompt}
-          </CommandEmpty>
-        )}
-        {showFavorites && favoriteCount > 0 && (
-          <div
-            role="presentation"
-            className="flex items-center gap-1.5 px-2 pt-6 pb-0.5 text-sm font-semibold text-foreground"
-          >
-            <Heart strokeWidth={2} className="size-4" aria-hidden />
-            {favoriteCount === 1 ? '1 favorite' : `${favoriteCount} favorites`}
-          </div>
-        )}
-        {showFavorites && favoriteCount === 0 && (
-          <Empty className="px-4 pt-8 pb-5">
-            <EmptyHeader className="gap-0.5">
-              <EmptyMedia className="mb-3.5">
-                <Avatar size="lg">
-                  <AvatarFallback>
-                    <Heart strokeWidth={2} className="size-5" aria-hidden />
-                  </AvatarFallback>
-                </Avatar>
-              </EmptyMedia>
-              <EmptyTitle className="text-base">No favorites yet</EmptyTitle>
-              <EmptyDescription>
-                Tap the heart on a spot to keep it here.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        )}
-        <CommandGroup>{listRows.map(renderRow)}</CommandGroup>
+        {/* pb-7 + the list's pb-1 matches the pt-8 gap below the input. */}
+        <CommandEmpty className="pt-8 pb-7 text-muted-foreground">
+          {hasQuery
+            ? isLoading
+              ? 'Searching...'
+              : (error ?? 'No spots found')
+            : emptyPrompt}
+        </CommandEmpty>
+        {/* An empty group still renders its p-1, padding the empty state. */}
+        {rows.length > 0 && <CommandGroup>{rows.map(renderRow)}</CommandGroup>}
       </CommandList>
     </Command>
   )
 }
 
 export function SearchSpots({
-  placeholder = 'Search spots...',
+  placeholder = 'Search...',
 }: SearchSpotsProps): React.JSX.Element {
   const pathname = usePathname()
   const isDesktop = useIsDesktop()
   const { openSpot } = useSpotNavigation()
-  const { updateUser } = useUser()
   const [open, setOpen] = useState(false)
   const [hotkeyModifier] = useState(getHotkeyModifier)
   const searchTriggerRef = useRef<HTMLButtonElement>(null)
@@ -233,7 +161,6 @@ export function SearchSpots({
     query,
     onInputValueChange,
     rows,
-    favoriteRows,
     isLoading,
     error,
     spotCount,
@@ -353,35 +280,6 @@ export function SearchSpots({
     [openSpot, clearSearch]
   )
 
-  const [removingFavoriteId, setRemovingFavoriteId] = useState<number | null>(
-    null
-  )
-
-  // Same flow as the heart in the spot header (SpotDetailHeader).
-  const handleRemoveFavorite = useCallback(
-    async (spot: SearchResultSpot): Promise<void> => {
-      if (removingFavoriteId !== null) return
-      setRemovingFavoriteId(spot.id)
-      try {
-        const result = await toggleFavorite(spot.id)
-        if (result.success) {
-          updateUser({ settings: result.user.settings })
-          toast.success(`${spot.name} removed from favorites`, {
-            icon: <HeartCrack className="size-4" />,
-          })
-        } else {
-          toast.error(result.error || 'Failed to update favorites')
-        }
-      } catch (error) {
-        if (recoverFromDeploySkew(error)) return
-        toast.error('Failed to update favorites')
-      } finally {
-        setRemovingFavoriteId(null)
-      }
-    },
-    [removingFavoriteId, updateUser]
-  )
-
   const searchTrigger = (
     <Button
       ref={searchTriggerRef}
@@ -428,13 +326,10 @@ export function SearchSpots({
           query={query}
           onInputValueChange={onInputValueChange}
           rows={rows}
-          favoriteRows={favoriteRows}
           isLoading={isLoading}
           error={error}
           spotCount={spotCount}
           onSelect={handleSelect}
-          onRemoveFavorite={(spot) => void handleRemoveFavorite(spot)}
-          removingFavoriteId={removingFavoriteId}
           isMobile={!isDesktop}
         />
       </CommandDialog>

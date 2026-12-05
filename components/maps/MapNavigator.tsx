@@ -59,6 +59,7 @@ import { SearchSpots } from '@/components/spot/SearchSpots'
 import { LayersPopover } from '@/components/maps/LayersPopover'
 import { WindTimeline } from '@/components/maps/WindTimeline'
 import { UserMenu } from '@/components/common/UserMenu'
+import { FavoritesMenu } from '@/components/common/FavoritesMenu'
 import { cn } from '@/lib/utils'
 import { useSpotNavigation } from '@/hooks/useSpotNavigation'
 import { useBreakpoint } from '@/hooks/useBreakpoint'
@@ -653,6 +654,7 @@ export function MapNavigator({
             </div>
 
             <div className="absolute top-4 right-4 flex flex-row items-center gap-3">
+              {userData?.username && <FavoritesMenu />}
               <UserMenu user={userData} />
             </div>
           </TooltipProvider>
