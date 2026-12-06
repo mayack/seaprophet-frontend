@@ -42,6 +42,12 @@ import {
 } from '@/components/spot/SearchSpots/useSpotSearch'
 import { cn } from '@/lib/utils'
 
+// The menu lines up with the avatar's right edge, not the heart's, so on
+// narrow screens it doesn't spill over the map's left-hand controls: the
+// avatar's width (size-10) plus the gap between them (gap-2 in
+// MapNavigator). Negative, because an end-aligned offset counts leftward.
+const ALIGN_OFFSET_PX = -(40 + 8)
+
 /**
  * Heart button beside the account avatar. Opens the user's favorite spots,
  * grouped by country/region like search results; pick one to open it, or
@@ -174,7 +180,7 @@ export function FavoritesMenu(): React.JSX.Element {
               render={
                 <Button
                   variant="elevated"
-                  size="icon-circle-sm"
+                  size="icon-circle"
                   aria-label="Favorites"
                 />
               }
@@ -190,6 +196,7 @@ export function FavoritesMenu(): React.JSX.Element {
       <PopoverContent
         side="bottom"
         align="end"
+        alignOffset={ALIGN_OFFSET_PX}
         sideOffset={12}
         className="w-72 max-w-[calc(100vw-2rem)] p-0"
       >

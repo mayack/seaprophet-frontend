@@ -651,7 +651,7 @@ export function MapNavigator({
               </div>
             </div>
 
-            <div className="absolute top-4 right-4 flex flex-row items-center gap-3">
+            <div className="absolute top-4 right-4 flex flex-row items-center gap-2">
               {userData?.username && <FavoritesMenu />}
               <UserMenu user={userData} />
             </div>
