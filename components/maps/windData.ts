@@ -60,6 +60,18 @@ const WIND_COLOR_STOPS: ColorStop[] = [
   [22, 180, 30, 40, 1],
 ]
 
+// The same ramp for the light map: the bright green and yellow wash out on
+// its grey water and pale land. Fully saturated and opaque instead, at
+// about the same lightness, so they stand out by colour, not by darkness;
+// the reds too, brighter than the dark map's.
+const WIND_LIGHT_COLOR_STOPS: ColorStop[] = [
+  [0, 10, 185, 75, 1],
+  [5, 10, 185, 75, 1],
+  [8, 255, 165, 0, 1],
+  [15, 255, 40, 30, 1],
+  [22, 235, 0, 55, 1],
+]
+
 // Below this the air is dead (or a land grid point) and a particle would sit
 // still forever, so it respawns. Kept very low on purpose: the source field is
 // 1°, and a higher threshold evacuates whole light-wind regions — the calm SE
@@ -73,6 +85,7 @@ export function createWindField(meta: WindFieldMeta): ParticleField {
 
   return {
     colorStops: WIND_COLOR_STOPS,
+    lightColorStops: WIND_LIGHT_COLOR_STOPS,
     minSpeed: DEAD_AIR_MS,
     sample(frame, lon, lat) {
       // Wrap longitude into grid space; clamp latitude.

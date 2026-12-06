@@ -32,6 +32,41 @@ interface LayersMenuProps {
 }
 
 /**
+ * The menu's layer list: picking a layer turns it on, picking the one that's
+ * on turns it off. `onPick` runs after either, to close the menu.
+ */
+function LayerOptions({
+  activeLayer,
+  setActiveLayer,
+  onPick,
+}: LayersMenuProps & { onPick: () => void }): React.JSX.Element {
+  return (
+    <>
+      {MAP_LAYERS.map(({ layer, label, Icon }) => {
+        const isActive = activeLayer === layer
+        return (
+          <Button
+            key={layer}
+            variant="ghost"
+            size="sm"
+            aria-pressed={isActive}
+            onClick={() => {
+              setActiveLayer(isActive ? null : layer)
+              onPick()
+            }}
+            className="w-full justify-start gap-2"
+          >
+            <Icon className={cn('size-3.5', isActive && 'text-blue-500')} />
+            {label}
+            {isActive && <Check className="ml-auto" aria-hidden />}
+          </Button>
+        )
+      })}
+    </>
+  )
+}
+
+/**
  * Layers button in the map toolbar. Opens a menu beside it to pick a layer;
  * picking the one that's on turns it off. The button's icon glows blue
  * (matching the locate button) while a layer is on.
@@ -71,26 +106,53 @@ export function LayersMenu({
         sideOffset={12}
         className="w-34 gap-0 p-1"
       >
-        {MAP_LAYERS.map(({ layer, label, Icon }) => {
-          const isActive = activeLayer === layer
-          return (
-            <Button
-              key={layer}
-              variant="ghost"
-              size="sm"
-              aria-pressed={isActive}
-              onClick={() => {
-                setActiveLayer(isActive ? null : layer)
-                setOpen(false)
-              }}
-              className="w-full justify-start gap-2"
-            >
-              <Icon className={cn('size-3.5', isActive && 'text-blue-500')} />
-              {label}
-              {isActive && <Check className="ml-auto" aria-hidden />}
-            </Button>
-          )
-        })}
+        <LayerOptions
+          activeLayer={activeLayer}
+          setActiveLayer={setActiveLayer}
+          onPick={() => setOpen(false)}
+        />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+/**
+ * The layer's icon in the layers bar: opens the same menu as the toolbar's
+ * Layers button, to switch layers from the bar. Opens below the bar, or
+ * above it where the bar sits at the bottom of the screen.
+ */
+export function LayerSwitcher({
+  activeLayer,
+  setActiveLayer,
+  Icon,
+}: LayersMenuProps & { Icon: LucideIcon }): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon-circle-sm"
+            aria-label="Switch layer"
+            className="-mr-2 shrink-0"
+          />
+        }
+      >
+        <Icon className="size-4 text-blue-500" />
+      </PopoverTrigger>
+      <PopoverContent
+        side="bottom"
+        align="start"
+        sideOffset={8}
+        className="w-34 gap-0 p-1"
+      >
+        <LayerOptions
+          activeLayer={activeLayer}
+          setActiveLayer={setActiveLayer}
+          onPick={() => setOpen(false)}
+        />
       </PopoverContent>
     </Popover>
   )

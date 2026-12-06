@@ -56,7 +56,11 @@ import type { MapNavigatorProps } from '@/types/map'
 import { useSpotPanel } from '@/contexts/SpotPanelContext'
 import { SearchSpots } from '@/components/spot/SearchSpots'
 import { WindTimeline } from '@/components/maps/WindTimeline'
-import { LayersMenu, MAP_LAYERS } from '@/components/maps/LayersMenu'
+import {
+  LayerSwitcher,
+  LayersMenu,
+  MAP_LAYERS,
+} from '@/components/maps/LayersMenu'
 import { UserMenu } from '@/components/common/UserMenu'
 import { FavoritesMenu } from '@/components/common/FavoritesMenu'
 import { cn } from '@/lib/utils'
@@ -467,14 +471,14 @@ export function MapNavigator({
               'pointer-events-none translate-y-2 opacity-0 lg:-translate-y-2'
           )}
         >
-          {/* Which layer the timeline is playing, same icon as its toggle. */}
+          {/* Which layer the timeline is playing, same icon as its toggle;
+            opens the layer menu to switch. */}
           {barLayerButton && (
-            <span
-              aria-hidden
-              className="-mr-2 flex size-8 shrink-0 items-center justify-center text-blue-500"
-            >
-              <barLayerButton.Icon className="size-4" />
-            </span>
+            <LayerSwitcher
+              activeLayer={activeLayer}
+              setActiveLayer={setActiveLayer}
+              Icon={barLayerButton.Icon}
+            />
           )}
           <div className="flex min-w-0 flex-1 justify-center">
             {/* Forecast timeline for the active layer — frames from polvo,

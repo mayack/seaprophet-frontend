@@ -1,5 +1,6 @@
 import type mapboxgl from 'mapbox-gl'
 import type { ParticleField } from './particleEngine'
+import { seaPolygons, type TileFeature } from './waterBodies'
 
 /**
  * A colour fill under a layer's particles, painted inside the map (below
@@ -11,11 +12,15 @@ import type { ParticleField } from './particleEngine'
  * the sea is comes from Mapbox Streets' water shapes (the data the basemap
  * draws its water from, loaded into a hidden layer of ours and read with
  * querySourceFeatures), so the fill meets the coastline the map draws at
- * every zoom, the way Windy's does. The coarse land mask only keeps inland
- * lakes and rivers out, and stands in where the water tiles aren't loaded
- * (low zoom, the margin outside the view, the moment before they arrive).
- * The fill fades in over a short distance offshore (wider on screen as you
- * zoom in), so it never spills onto land and the coast's edge stays soft.
+ * every zoom, the way Windy's does: the water shapes are drawn as a mask
+ * the colour is cut to (the usual way to keep a weather layer on the sea).
+ * Lakes and reservoirs are left out (see waterBodies); rivers and
+ * estuaries joined to the sea stay. The
+ * coarse land mask stands in where the water tiles aren't loaded (the
+ * margin outside the view, the moment before they arrive). Colour is worked
+ * out on a coarse grid (the data is 0.5°, so more detail buys nothing); the
+ * mask is drawn at about screen resolution, anti-aliased, so the coastline
+ * stays crisp.
  * Mapbox carries the image through pans and zooms; it's re-rendered when the
  * camera settles, and again once the map's tiles for the new view arrive.
  *
@@ -47,10 +52,15 @@ const WATER_LAYER = 'field-fill-water'
 const WATER_SOURCE_LAYER = 'water'
 // Mapbox Standard's slot above land and water but below roads and labels.
 const FILL_SLOT = 'bottom'
-// Pixel budget per render: the data is 0.5°, so more buys only a crisper
-// coast, and every pixel is a field sample on the main thread (~50 ms here).
+// Coarse grid budget: every pixel is a field sample on the main thread
+// (~50 ms here), and the data is 0.5°, so more buys nothing.
 const MAX_PIXELS = 250_000
 const MAX_SIDE = 1024
+// The image Mapbox shows: about one pixel per CSS px, for a crisp coast.
+// Only the coastline is drawn at this size; colour is scaled up from the
+// coarse grid.
+const FINE_MAX_PIXELS = 3_000_000
+const FINE_MAX_SIDE = 4096
 // Extra area rendered around the view, as a fraction of its size per side,
 // so a short pan doesn't reveal the image's edge before the re-render.
 const MARGIN = 0.25
@@ -61,20 +71,6 @@ const SETTLE_FADE_MS = 250
 // Give up waiting for Mapbox to load an image after this long and swap anyway.
 const LOAD_TIMEOUT_MS = 1500
 const LUT_SIZE = 256
-// How far offshore the fill takes to fade in from nothing at the coast, in
-// screen px, by zoom: [zoom, px] stops, linear in between, held flat past
-// either end. Tuned by eye: ~20 px at zoom 8, widening gently to 40 px at
-// zoom 14 (a real-distance fade washed out whole bays up close).
-const COAST_FADE_STOPS: ReadonlyArray<readonly [number, number]> = [
-  [5, 6],
-  [8, 20],
-  [14, 40],
-]
-// Cap on the blur radius, in image px (only reached zoomed far out).
-const MAX_BLUR_RADIUS = 40
-// From this zoom the coast comes from the map's water shapes; below it the
-// land mask is as good (a mask cell is a few px) and covers the whole globe.
-const MAP_COAST_MIN_ZOOM = 6
 
 interface Extent {
   west: number
@@ -84,25 +80,6 @@ interface Extent {
   ySouth: number
 }
 
-// TEMPORARY: off to compare the fill's hard edge with Mapbox's coastline.
-// Set back to true to restore the fade.
-const COAST_FADE_ENABLED = false
-
-/** The coast fade's width on screen, in CSS px, at `zoom`. */
-export function coastFadeScreenPx(zoom: number): number {
-  if (!COAST_FADE_ENABLED) return 0
-  const stops = COAST_FADE_STOPS
-  if (zoom <= stops[0][0]) return stops[0][1]
-  for (let k = 1; k < stops.length; k++) {
-    const [z1, px1] = stops[k]
-    if (zoom <= z1) {
-      const [z0, px0] = stops[k - 1]
-      return px0 + ((px1 - px0) * (zoom - z0)) / (z1 - z0)
-    }
-  }
-  return stops[stops.length - 1][1]
-}
-
 function mercatorY(lat: number): number {
   const rad = (lat * Math.PI) / 180
   return (1 - Math.log(Math.tan(Math.PI / 4 + rad / 2)) / Math.PI) / 2
@@ -110,45 +87,6 @@ function mercatorY(lat: number): number {
 
 function latFromMercatorY(y: number): number {
   return (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180) / Math.PI
-}
-
-/**
- * In-place box blur of a w×h grid, `radius` cells each way; edges clamp.
- * Running sums keep it linear in the grid size whatever the radius.
- */
-function boxBlur(
-  grid: Float32Array,
-  w: number,
-  h: number,
-  radius: number
-): void {
-  const tmp = new Float32Array(grid.length)
-  const span = 2 * radius + 1
-  for (let y = 0; y < h; y++) {
-    const row = y * w
-    let sum = 0
-    for (let k = -radius; k <= radius; k++) {
-      sum += grid[row + Math.min(w - 1, Math.max(0, k))]
-    }
-    for (let x = 0; x < w; x++) {
-      tmp[row + x] = sum / span
-      sum +=
-        grid[row + Math.min(w - 1, x + radius + 1)] -
-        grid[row + Math.max(0, x - radius)]
-    }
-  }
-  for (let x = 0; x < w; x++) {
-    let sum = 0
-    for (let k = -radius; k <= radius; k++) {
-      sum += tmp[Math.min(h - 1, Math.max(0, k)) * w + x]
-    }
-    for (let y = 0; y < h; y++) {
-      grid[y * w + x] = sum / span
-      sum +=
-        tmp[Math.min(h - 1, y + radius + 1) * w + x] -
-        tmp[Math.max(0, y - radius) * w + x]
-    }
-  }
 }
 
 /** RGBA lookup, LUT_SIZE entries spanning 0..the last stop's value. */
@@ -170,7 +108,65 @@ function buildLut(stops: FillStop[]): Uint8ClampedArray {
   return lut
 }
 
-/** The alpha of the last painted image, kept so particles can follow it. */
+/** A pixel rectangle; x1 and y1 are exclusive. */
+interface PixelBox {
+  x0: number
+  x1: number
+  y0: number
+  y1: number
+}
+
+/** A 0/1 mask as an image: white where 1, clear where 0. */
+function maskImage(mask: Uint8Array, w: number, h: number): ImageData {
+  const image = new ImageData(w, h)
+  const data = image.data
+  for (let k = 0; k < mask.length; k++) {
+    if (!mask[k]) continue
+    data[k * 4] = 255
+    data[k * 4 + 1] = 255
+    data[k * 4 + 2] = 255
+    data[k * 4 + 3] = 255
+  }
+  return image
+}
+
+/**
+ * Fill water polygons over `ext` into a w × h context, in white,
+ * anti-aliased along the coast.
+ */
+function traceWater(
+  ctx: CanvasRenderingContext2D,
+  polygons: GeoJSON.Position[][][],
+  ext: Extent,
+  w: number,
+  h: number
+): void {
+  ctx.fillStyle = '#fff'
+  const span = ext.east - ext.west
+  const ySpan = ext.ySouth - ext.yNorth
+  const mid = ext.west + span / 2
+  const drawPolygon = (rings: GeoJSON.Position[][]): void => {
+    if (!rings.length || !rings[0].length) return
+    // Shift the whole polygon by whole turns to sit nearest the extent, so
+    // shapes across the antimeridian land on the right side.
+    const shift = Math.round((mid - rings[0][0][0]) / 360) * 360
+    ctx.beginPath()
+    for (const ring of rings) {
+      ring.forEach(([lon, lat], k) => {
+        const x = ((lon + shift - ext.west) / span) * w
+        const y = ((mercatorY(lat) - ext.yNorth) / ySpan) * h
+        if (k === 0) ctx.moveTo(x, y)
+        else ctx.lineTo(x, y)
+      })
+      ctx.closePath()
+    }
+    // Even-odd per polygon, so islands (holes) stay land.
+    ctx.fill('evenodd')
+  }
+  polygons.forEach(drawPolygon)
+}
+
+/** Where the last painted image shows sea, so particles can follow it. */
 interface PaintedAlpha {
   ext: Extent
   w: number
@@ -196,8 +192,9 @@ export class FieldFill {
   private dirty = false
   private nextFadeMs = 0
   private destroyed = false
-  // The canvas the map's water shapes are rasterised into for each render.
-  private waterCanvas = document.createElement('canvas')
+  // Full-size water mask, and a coarse-grid canvas for scaling.
+  private maskCanvas = document.createElement('canvas')
+  private scratchCanvas = document.createElement('canvas')
   // Water tiles arrived since the last render, so the coast it drew may be
   // missing pieces; re-render once the map goes idle.
   private waterTilesChanged = false
@@ -240,7 +237,7 @@ export class FieldFill {
 
   /**
    * The fill's own opacity at a point, 0..1 (before the layer's overall
-   * opacity): 0 on land, rising through the coast fade to 1 offshore. Null
+   * opacity): 0 on land and inland water, 1 on the sea. Null
    * outside the last painted area, or before the first paint.
    */
   opacityAt(lon: number, lat: number): number | null {
@@ -317,11 +314,10 @@ export class FieldFill {
 
   /**
    * Resolves once the water tiles for the current view have loaded (or after
-   * a timeout, when the land mask stands in until they arrive). Immediate
-   * below MAP_COAST_MIN_ZOOM, where they aren't used.
+   * a timeout, when the land mask stands in until they arrive).
    */
   private waterLoaded(): Promise<void> {
-    if (this.map.getZoom() < MAP_COAST_MIN_ZOOM || !this.ensureWater()) {
+    if (!this.ensureWater()) {
       return Promise.resolve()
     }
     // isSourceLoaded throws for a missing source (a theme swap drops it).
@@ -345,57 +341,19 @@ export class FieldFill {
   }
 
   /**
-   * The map's water shapes over `ext`, rasterised at w×h: 1 = water. Null
-   * until the water tiles for the view have loaded.
+   * The map's water shapes from its loaded tiles. Null until the water tiles
+   * for the view have loaded.
    */
-  private mapWater(ext: Extent, w: number, h: number): Uint8Array | null {
+  private waterFeatures(): TileFeature[] | null {
     if (!this.ensureWater()) return null
-    let features: GeoJSON.Feature[]
     try {
-      features = this.map.querySourceFeatures(WATER_SOURCE, {
+      const features = this.map.querySourceFeatures(WATER_SOURCE, {
         sourceLayer: WATER_SOURCE_LAYER,
       })
+      return features.length ? features : null
     } catch {
       return null
     }
-    if (!features.length) return null
-
-    const canvas = this.waterCanvas
-    canvas.width = w
-    canvas.height = h
-    const ctx = canvas.getContext('2d', { willReadFrequently: true })
-    if (!ctx) return null
-    ctx.fillStyle = '#fff'
-    const span = ext.east - ext.west
-    const ySpan = ext.ySouth - ext.yNorth
-    const mid = ext.west + span / 2
-    const drawPolygon = (rings: GeoJSON.Position[][]): void => {
-      if (!rings.length || !rings[0].length) return
-      // Shift the whole polygon by whole turns to sit nearest the extent, so
-      // shapes across the antimeridian land on the right side.
-      const shift = Math.round((mid - rings[0][0][0]) / 360) * 360
-      ctx.beginPath()
-      for (const ring of rings) {
-        ring.forEach(([lon, lat], k) => {
-          const x = ((lon + shift - ext.west) / span) * w
-          const y = ((mercatorY(lat) - ext.yNorth) / ySpan) * h
-          if (k === 0) ctx.moveTo(x, y)
-          else ctx.lineTo(x, y)
-        })
-        ctx.closePath()
-      }
-      // Even-odd per polygon, so islands (holes) stay land.
-      ctx.fill('evenodd')
-    }
-    for (const f of features) {
-      const g = f.geometry
-      if (g.type === 'Polygon') drawPolygon(g.coordinates)
-      else if (g.type === 'MultiPolygon') g.coordinates.forEach(drawPolygon)
-    }
-    const rgba = ctx.getImageData(0, 0, w, h).data
-    const out = new Uint8Array(w * h)
-    for (let k = 0; k < out.length; k++) out[k] = rgba[k * 4 + 3] >= 128 ? 1 : 0
-    return out
   }
 
   private request(fadeMs: number): void {
@@ -452,112 +410,124 @@ export class FieldFill {
    * Paint the current frame over `ext`, as seen at `zoom`, into the canvas.
    */
   private paint(frame: Uint8Array, ext: Extent, zoom: number): void {
+    const { field, lut, lutScale } = this
+
+    // Coarse grid: the colour, and where the land mask puts the sea (the
+    // stand-in until the map's water shapes are loaded).
     const aspect = (ext.east - ext.west) / 360 / (ext.ySouth - ext.yNorth)
     const w = Math.max(
       1,
       Math.min(MAX_SIDE, Math.round(Math.sqrt(MAX_PIXELS * aspect)))
     )
     const h = Math.max(1, Math.min(MAX_SIDE, Math.round(MAX_PIXELS / w)))
-    this.canvas.width = w
-    this.canvas.height = h
-    const ctx = this.canvas.getContext('2d')
-    if (!ctx) return
-    const image = ctx.createImageData(w, h)
-    const data = image.data
-    const { field, lut, lutScale } = this
     const lonStep = (ext.east - ext.west) / w
     const yStep = (ext.ySouth - ext.yNorth) / h
-    const lats = new Float64Array(h)
+    const colour = new ImageData(w, h)
+    const rgba = colour.data
+    const maskSea = new Uint8Array(w * h)
     for (let j = 0; j < h; j++) {
-      lats[j] = latFromMercatorY(ext.yNorth + (j + 0.5) * yStep)
-    }
-
-    // How open each pixel is (1 = sea, 0 = land), blurred over the fade
-    // distance. At a straight coast that's 0.5 on the shoreline, rising to 1
-    // a full fade offshore; the fill's opacity follows that rise, so it
-    // starts at the coast and never spills onto land.
-    const alpha = new Uint8Array(w * h)
-    const open = new Float32Array(w * h)
-
-    // The map's own water, trusted inside the view, where its tiles are
-    // loaded; the margin outside (shown only mid-pan) uses the land mask.
-    this.waterTilesChanged = false
-    const water = zoom >= MAP_COAST_MIN_ZOOM ? this.mapWater(ext, w, h) : null
-    let vx0 = 0
-    let vx1 = -1
-    let vy0 = 0
-    let vy1 = -1
-    const view = water ? this.map.getBounds() : null
-    if (view) {
-      const span = ext.east - ext.west
-      const ySpan = ext.ySouth - ext.yNorth
-      vx0 = Math.floor(((view.getWest() - ext.west) / span) * w)
-      vx1 = Math.ceil(((view.getEast() - ext.west) / span) * w)
-      vy0 = Math.floor(((mercatorY(view.getNorth()) - ext.yNorth) / ySpan) * h)
-      vy1 = Math.ceil(((mercatorY(view.getSouth()) - ext.yNorth) / ySpan) * h)
-    }
-
-    for (let j = 0; j < h; j++) {
+      const lat = latFromMercatorY(ext.yNorth + (j + 0.5) * yStep)
       for (let i = 0; i < w; i++) {
         const lon = ext.west + (i + 0.5) * lonStep
         const k = j * w + i
-        if (water && i >= vx0 && i < vx1 && j >= vy0 && j < vy1) {
-          // Map water, but only near the sea per the land mask: that keeps
-          // inland lakes and reservoirs (which the swell data, carried up to
-          // ~50 km inland, would otherwise colour) out.
-          open[k] =
-            water[k] && (!field.coverage || field.coverage(lon, lats[j]) > 0)
-              ? 1
-              : 0
-          continue
-        }
-        // Coverage only places the coast (its 0.5 line is a smooth curve,
-        // not the mask's staircase); the edge itself stays sharp. Used as a
-        // gradient, its ramp is ~2.5 mask cells wide, which is thousands of
-        // screen px up close and swamped the per-zoom fade.
-        open[k] = field.coverage
-          ? field.coverage(lon, lats[j]) >= 0.5
+        maskSea[k] = field.coverage
+          ? field.coverage(lon, lat) >= 0.5
             ? 1
             : 0
-          : !field.allows || field.allows(lon, lats[j])
+          : !field.allows || field.allows(lon, lat)
             ? 1
             : 0
+        const s = field.sample(frame, lon, lat)
+        if (!s) continue
+        const l = Math.min(LUT_SIZE - 1, Math.round(s.value * lutScale)) * 4
+        rgba[k * 4] = lut[l]
+        rgba[k * 4 + 1] = lut[l + 1]
+        rgba[k * 4 + 2] = lut[l + 2]
+        rgba[k * 4 + 3] = lut[l + 3]
       }
-    }
-    // The fade distance on screen at this zoom and latitude, then in image
-    // pixels via the extent's width in screen px (512 px world at zoom 0).
-    const fadeScreenPx = coastFadeScreenPx(zoom)
-    const screenWidth = ((ext.east - ext.west) / 360) * 512 * 2 ** zoom
-    const fadeImagePx = (fadeScreenPx * w) / screenWidth
-    // Two box blurs approximate a smooth (triangular) one; their radii sum
-    // to the fade distance.
-    const radius = Math.min(MAX_BLUR_RADIUS, Math.round(fadeImagePx / 2))
-    if (radius >= 1) {
-      boxBlur(open, w, h, radius)
-      boxBlur(open, w, h, radius)
     }
 
-    for (let j = 0; j < h; j++) {
-      for (let i = 0; i < w; i++) {
-        const t = (open[j * w + i] - 0.5) * 2
-        if (t <= 0) continue
-        const lon = ext.west + (i + 0.5) * lonStep
-        const s = field.sample(frame, lon, lats[j])
-        if (!s) continue
-        const k = Math.min(LUT_SIZE - 1, Math.round(s.value * lutScale)) * 4
-        const o = (j * w + i) * 4
-        data[o] = lut[k]
-        data[o + 1] = lut[k + 1]
-        data[o + 2] = lut[k + 2]
-        const a = t >= 1 ? 255 : 255 * t * t * (3 - 2 * t)
-        data[o + 3] = (a * lut[k + 3]) / 255
-        // Particles follow the coast only, not the ramp's alpha: crests stay
-        // on calm water the fill leaves clear.
-        alpha[j * w + i] = a
-      }
+    // The image Mapbox shows, about one pixel per CSS px, so the coastline
+    // is crisp. The canvas does the per-pixel work: colour scaled up
+    // smoothly from the coarse grid, cut to the water mask.
+    const worldPx = 512 * 2 ** zoom
+    const screenW = ((ext.east - ext.west) / 360) * worldPx
+    const screenH = (ext.ySouth - ext.yNorth) * worldPx
+    const scale = Math.min(
+      1,
+      Math.sqrt(FINE_MAX_PIXELS / (screenW * screenH)),
+      FINE_MAX_SIDE / screenW,
+      FINE_MAX_SIDE / screenH
+    )
+    const fw = Math.max(w, Math.round(screenW * scale))
+    const fh = Math.max(h, Math.round(screenH * scale))
+    const mask = this.sizedContext(this.maskCanvas, fw, fh)
+    const scratch = this.sizedContext(this.scratchCanvas, w, h, true)
+    const out = this.sizedContext(this.canvas, fw, fh)
+    if (!mask || !scratch || !out) return
+
+    // The mask. Everywhere first, the land mask's sea, blended: what shows
+    // in the margin outside the view.
+    scratch.putImageData(maskImage(maskSea, w, h), 0, 0)
+    mask.imageSmoothingEnabled = true
+    mask.drawImage(this.scratchCanvas, 0, 0, fw, fh)
+    // Inside the view, the map's own water shapes (once loaded), minus
+    // lakes and reservoirs.
+    this.waterTilesChanged = false
+    const features = this.waterFeatures()
+    if (features) {
+      const box = this.viewBox(ext, fw, fh)
+      mask.save()
+      mask.beginPath()
+      mask.rect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0)
+      mask.clip()
+      mask.clearRect(0, 0, fw, fh)
+      traceWater(mask, seaPolygons(features, this.field.coverage), ext, fw, fh)
+      mask.restore()
     }
-    ctx.putImageData(image, 0, 0)
+
+    // Colour, cut to the mask.
+    scratch.putImageData(colour, 0, 0)
+    out.imageSmoothingEnabled = true
+    out.drawImage(this.scratchCanvas, 0, 0, fw, fh)
+    out.globalCompositeOperation = 'destination-in'
+    out.drawImage(this.maskCanvas, 0, 0)
+    out.globalCompositeOperation = 'source-over'
+
+    // Particles follow the mask (not the ramp's alpha, so crests stay on
+    // calm water the fill leaves clear), kept at the coarse size.
+    scratch.clearRect(0, 0, w, h)
+    scratch.drawImage(this.maskCanvas, 0, 0, w, h)
+    const shrunk = scratch.getImageData(0, 0, w, h).data
+    const alpha = new Uint8Array(w * h)
+    for (let k = 0; k < alpha.length; k++) alpha[k] = shrunk[k * 4 + 3]
     this.painted = { ext, w, h, alpha }
+  }
+
+  /** `canvas` resized to w × h (which clears it), with its 2D context. */
+  private sizedContext(
+    canvas: HTMLCanvasElement,
+    w: number,
+    h: number,
+    willReadFrequently = false
+  ): CanvasRenderingContext2D | null {
+    canvas.width = w
+    canvas.height = h
+    return canvas.getContext('2d', { willReadFrequently })
+  }
+
+  /** The visible map's pixel box within `ext` rendered at w × h. */
+  private viewBox(ext: Extent, w: number, h: number): PixelBox {
+    const view = this.map.getBounds()
+    if (!view) return { x0: 0, x1: -1, y0: 0, y1: -1 }
+    const span = ext.east - ext.west
+    const ySpan = ext.ySouth - ext.yNorth
+    return {
+      x0: Math.floor(((view.getWest() - ext.west) / span) * w),
+      x1: Math.ceil(((view.getEast() - ext.west) / span) * w),
+      y0: Math.floor(((mercatorY(view.getNorth()) - ext.yNorth) / ySpan) * h),
+      y1: Math.ceil(((mercatorY(view.getSouth()) - ext.yNorth) / ySpan) * h),
+    }
   }
 
   private async renderOnce(fadeMs: number): Promise<void> {

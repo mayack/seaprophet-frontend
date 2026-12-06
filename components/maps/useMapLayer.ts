@@ -8,6 +8,7 @@ import { createWindField, fetchWindFrame, fetchWindMeta } from './windData'
 import { createSwellField, fetchSwellFrame, fetchSwellMeta } from './swellData'
 import { loadLandMask } from '@/lib/landMask'
 import { useTopBar, type MapLayer } from '@/contexts/TopBarContext'
+import { useMapTheme } from './utils'
 
 export interface UseMapLayerReturn {
   activeLayer: MapLayer | null
@@ -129,6 +130,9 @@ export function useMapLayer(
   const wantedFrameRef = useRef(0)
   // Read when an engine is created, so one made while suspended starts paused.
   const suspendedRef = useRef(suspended)
+  // Light map: particles switch to the field's deeper colours.
+  const { isDark } = useMapTheme()
+  const lightRef = useRef(!isDark)
 
   const loadFrame = useCallback(
     async (layer: MapLayer, index: number): Promise<Uint8Array | null> => {
@@ -148,6 +152,7 @@ export function useMapLayer(
 
     const engine = new ParticleEngine(map)
     engine.setPaused(suspendedRef.current)
+    engine.setLight(lightRef.current)
     engineRef.current = engine
     let fill: FieldFill | null = null
 
@@ -183,6 +188,11 @@ export function useMapLayer(
       setTimes(null)
     }
   }, [map, isLoaded, activeLayer, loadFrame])
+
+  useEffect(() => {
+    lightRef.current = !isDark
+    engineRef.current?.setLight(!isDark)
+  }, [isDark])
 
   useEffect(() => {
     suspendedRef.current = suspended

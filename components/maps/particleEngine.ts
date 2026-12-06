@@ -154,6 +154,11 @@ export interface ParticleField {
   sample(frame: Uint8Array, lon: number, lat: number): FieldSample | null
   /** Ramp keyed by FieldSample.value, ascending. */
   colorStops: ColorStop[]
+  /**
+   * The same ramp (same values) in deeper colours for the light map, where
+   * the bright ones fade into it. Omitted: colorStops on both.
+   */
+  lightColorStops?: ColorStop[]
   /** Below this speed (m/s) a particle would sit still forever: respawn it. */
   minSpeed: number
   /** False where particles may not be. Omitted: allowed everywhere. */
@@ -228,6 +233,7 @@ export class ParticleEngine {
   private field: ParticleField | null = null
   private style: ParticleStyle = STREAK_STYLE
   private bucketStyles: string[] = []
+  private light = false
   private frame: Uint8Array | null = null
   private visibility: VisibilityFn | null = null
   // Cross-fade state: while blending, samples lerp prevFrame -> frame so a
@@ -293,10 +299,21 @@ export class ParticleEngine {
     }
   }
 
+  /** Use the field's light-map colours (if it has them) or its usual ones. */
+  setLight(light: boolean): void {
+    this.light = light
+    if (this.field)
+      this.bucketStyles = bucketStyles(this.colorStops(this.field))
+  }
+
+  private colorStops(field: ParticleField): ColorStop[] {
+    return (this.light && field.lightColorStops) || field.colorStops
+  }
+
   setField(field: ParticleField, frame: Uint8Array): void {
     this.field = field
     this.style = field.style ?? STREAK_STYLE
-    this.bucketStyles = bucketStyles(field.colorStops)
+    this.bucketStyles = bucketStyles(this.colorStops(field))
     this.buckets = this.bucketStyles.map(() => [])
     this.frame = frame
     this.prevFrame = null
