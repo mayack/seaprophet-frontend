@@ -139,6 +139,7 @@ export const CONFIG = {
     defaults: {
       center: [-9.356267, 39.368892] as Coordinates, // Portugal
       zoom: 11,
+      minZoom: 4,
       height: '100%',
     } satisfies MapDefaults,
     location: {

@@ -1,14 +1,15 @@
 import type mapboxgl from 'mapbox-gl'
 import { USER_LOCATION_LAYER_ID } from './utils'
 import { HOME_SPOT_LAYER_ID } from './homeMarkerLayer'
+import { PARTICLES_LAYER_ID } from './canvasOverlayLayer'
 import {
   SPOTS_CLUSTERS_LAYER_ID,
   SPOTS_UNCLUSTERED_LAYER_ID,
 } from './spotClusters'
 
 /**
- * Single source of truth for GL layer stacking, bottom → top. Both the
- * user-location dot and the home glyph slot themselves relative to this list
+ * Single source of truth for GL layer stacking, bottom → top. The particle
+ * overlay, the user-location dot and the home glyph slot themselves relative to this list
  * (see `layerBeforeId`) instead of each hard-coding which neighbour to sit
  * under, so the order lives in exactly one place.
  *
@@ -19,6 +20,8 @@ import {
  */
 function mapLayerStack(): readonly string[] {
   return [
+    // Wind/swell particles, under every pin.
+    PARTICLES_LAYER_ID,
     USER_LOCATION_LAYER_ID,
     HOME_SPOT_LAYER_ID,
     SPOTS_CLUSTERS_LAYER_ID,

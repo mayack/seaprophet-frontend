@@ -53,52 +53,58 @@ export async function fetchSwellFrame(
   }
 }
 
-// The water itself is coloured by swell height (see fieldFill.ts): deep
-// blue for flat, through violet, to magenta and red for big swell.
+// The water itself is coloured by swell height (see fieldFill.ts): green
+// up to neutral swell (0.75 m), turning yellow by 1.5 m, then warming
+// through orange to red for big swell. Shown on the mono map (see
+// MapNavigator), so it's the only colour.
+//
+// Drawn solid, in muted colours (each the bright hue half-mixed with dark
+// grey). A see-through layer took on the map's own sea, which the basemap
+// shades differently by zoom, so the colours shifted as you zoomed.
 const SWELL_FILL: FieldFillStyle = {
-  opacity: 0.7,
+  opacity: 1,
   colorStops: [
-    [0, 30, 60, 140],
-    [0.5, 40, 90, 180],
-    [1, 50, 120, 210],
-    [1.5, 80, 110, 220],
-    [2, 120, 90, 210],
-    [3, 170, 70, 190],
-    [4, 205, 60, 150],
-    [6, 220, 50, 90],
-    [9, 170, 30, 50],
+    [0, 48, 110, 64],
+    [0.75, 48, 110, 64],
+    [1.5, 143, 125, 49],
+    [6, 128, 40, 39],
+    [9, 98, 30, 34],
   ],
 }
 
-// The crests are a faint white texture over that fill, a little brighter
-// where the swell is bigger; the fill carries the height.
-const SWELL_COLOR_STOPS: ColorStop[] = [
-  [0, 255, 255, 255, 0.35],
-  [1, 255, 255, 255, 0.5],
-  [2, 255, 255, 255, 0.65],
-  [4, 255, 255, 255, 0.8],
-]
+// The crests are a white texture over that fill, the same everywhere: the
+// fill carries the height, and their size follows only the zoom.
+const SWELL_COLOR_STOPS: ColorStop[] = [[0, 255, 255, 255, 0.6]]
 
 // Deep-water group speed is g·T / 4π ≈ 0.78 m/s per second of period: the
 // speed swell energy actually travels at. Longer-period swell moves faster.
 const GROUP_SPEED_PER_SECOND = 0.78
 
-// Many short crests across the swell, drifting slowly and fading in and out,
-// so it reads as sea rather than air. A 10 s swell (~8 m/s) drifts at an
-// eighth of the wind's on-screen pace, ~10 px/s.
+// Many short crests across the swell, drifting slowly so it reads as sea
+// rather than air. A 10 s swell (~8 m/s) drifts at ~1.7 px/s at zoom 8 and
+// in (slower zoomed out, see particleZoom.ts).
+//
+// Same approach as the wind streaks: crests live long (10–20 s) and fade
+// slowly, so the sea doesn't twinkle; crowding is thinned and gaps refilled
+// by the engine (see CrowdGrid), which also covers swell bunching up along
+// coasts. speedContrast widens the period's effect on speed, so long-period
+// groundswell visibly outruns short wind swell (16 s vs 8 s: ~2.8× rather
+// than 2×).
 const SWELL_STYLE: ParticleStyle = {
   shape: 'crest',
-  speedScale: 0.12,
+  speedScale: 0.02,
+  speedContrast: 1.5,
   pxPerParticle: 1400,
-  minLifeFrames: 120,
-  maxLifeFrames: 240,
-  fadeInFrames: 40,
-  fadeOutFrames: 50,
+  minLifeFrames: 600,
+  maxLifeFrames: 1200,
+  fadeInFrames: 60,
+  fadeOutFrames: 60,
 }
 
 /**
- * The swell field: the water coloured by height, with crests drifting
- * along the swell at a scaled-down group speed, kept off land.
+ * The swell field, all from the forecast: the water coloured by height;
+ * crests across the direction of travel, drifting at a scaled-down group
+ * speed set by the period; kept off land.
  */
 export function createSwellField(
   meta: SwellFieldMeta,

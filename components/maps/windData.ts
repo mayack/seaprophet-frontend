@@ -48,17 +48,16 @@ export async function fetchWindFrame(
   }
 }
 
-// Same hue progression as the Windy/Mapbox ramp, keyed by speed (m/s).
+// Particle colour by wind speed (m/s).
 const WIND_COLOR_STOPS: ColorStop[] = [
-  [0, 134, 163, 171, 0.85],
-  [4, 110, 143, 208, 0.9],
-  [7, 15, 147, 167, 0.9],
-  [10, 57, 163, 57, 0.9],
-  [13, 194, 134, 62, 0.95],
-  [16, 200, 66, 13, 0.95],
-  [20, 210, 0, 50, 1],
-  [24, 175, 80, 136, 1],
-  [28, 117, 74, 147, 1],
+  // The swell layer's coding (swellData.ts), in brighter hues so thin lines
+  // read on any map: green for light wind up to ~10 kt, yellow by ~16 kt,
+  // warming through orange to red for strong wind.
+  [0, 90, 200, 110, 0.85],
+  [5, 90, 200, 110, 0.9],
+  [8, 250, 210, 60, 0.95],
+  [15, 230, 60, 50, 1],
+  [22, 180, 30, 40, 1],
 ]
 
 // Below this the air is dead (or a land grid point) and a particle would sit

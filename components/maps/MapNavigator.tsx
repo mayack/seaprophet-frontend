@@ -8,8 +8,7 @@ import { useUser } from '@/contexts/UserContext'
 import { useHomeSpot } from '@/contexts/HomeSpotContext'
 import { useMapbox } from './useMapbox'
 import { useMapLayer } from './useMapLayer'
-import type { MapLayer } from '@/contexts/TopBarContext'
-import type { LucideIcon } from 'lucide-react'
+import { useTopBar } from '@/contexts/TopBarContext'
 import { useHomeSpotMarker } from './useHomeSpotMarker'
 import {
   getLocationButtonLabel,
@@ -25,11 +24,10 @@ import {
   LocateOff,
   Move,
   HouseHeart,
-  Wind,
-  Waves,
   X,
 } from './icons'
 import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
 import {
   Dialog,
   DialogClose,
@@ -53,11 +51,12 @@ import {
 } from '@/components/ui/tooltip'
 import { SpotSummary } from '@/api/sargo/interfaces/spot'
 import { CONFIG } from '@/constants/config'
+import { LAYOUT } from '@/constants/layout'
 import type { MapNavigatorProps } from '@/types/map'
 import { useSpotPanel } from '@/contexts/SpotPanelContext'
 import { SearchSpots } from '@/components/spot/SearchSpots'
-import { LayersPopover } from '@/components/maps/LayersPopover'
 import { WindTimeline } from '@/components/maps/WindTimeline'
+import { LayersMenu, MAP_LAYERS } from '@/components/maps/LayersMenu'
 import { UserMenu } from '@/components/common/UserMenu'
 import { FavoritesMenu } from '@/components/common/FavoritesMenu'
 import { cn } from '@/lib/utils'
@@ -71,7 +70,6 @@ import {
 } from '@/hooks/useMapViewMemory'
 import { useMapInitialCenter } from '@/hooks/useMapInitialCenter'
 import { spotsCache } from '@/components/maps/utils'
-import { ZoomDebugBadge } from '@/components/maps/ZoomDebugBadge'
 import { getSpotIdFromRoute } from '@/lib/spotNavigation'
 import {
   syncActiveSpotPinState,
@@ -82,16 +80,7 @@ import { ViewportSpotsCarousel } from '@/components/maps/ViewportSpotsCarousel'
 import { useNowConditions } from '@/contexts/NowConditionsContext'
 import { normalizeUserUnits } from '@/constants/units'
 
-// Layer picker in the top bar, in display order.
-const LAYER_BUTTONS: Array<{
-  layer: MapLayer
-  label: string
-  Icon: LucideIcon
-}> = [
-  { layer: 'wind', label: 'Wind', Icon: Wind },
-  { layer: 'swell', label: 'Swell', Icon: Waves },
-]
-
+// Layer toggles in the map toolbar, in display order.
 export function MapNavigator({
   className = '',
   height = CONFIG.map.defaults.height,
@@ -128,6 +117,11 @@ export function MapNavigator({
     () => normalizeUserSettings(userData.settings),
     [userData.settings]
   )
+
+  // The layers' colours clash with satellite imagery, so while one is on the
+  // map switches to the mono (Minimal) style, then back to the user's.
+  const isLayerOn = useTopBar().activeLayer !== null
+  const shownMapStyleMode = isLayerOn ? 'default' : mapStyleMode
 
   const { initialView, mapInitCenter } = useMapInitialCenter(
     getRememberedMapView(),
@@ -171,46 +165,50 @@ export function MapNavigator({
     skipInitialFlyTo: initialView !== null || isSpotOpen || isDirectSpotLink,
     skipAutoUserLocation: isDirectSpotLink,
     onSpotClick: handleSpotClick,
-    styleMode: mapStyleMode,
+    styleMode: shownMapStyleMode,
   })
+
+  // Mobile sheet fully open: it covers the map, so the layers bar hides and
+  // the particles pause until it's dragged down or closed.
+  const mapTouchBlocked =
+    !isDesktop && isSpotOpen && spotPanel.mobileSheetSnap === 'expanded'
 
   const {
     activeLayer,
     setActiveLayer,
-    toggleLayers,
     bandIndex,
     setBandIndex,
     bandCount,
     minBandIndex,
     bandTime,
+    bandTimes,
     isPlaying,
     togglePlay,
-  } = useMapLayer(map, isLoaded)
-
-  // The top bar slides open and shut above the map. Mapbox only tracks window
-  // resizes, so follow the container frame by frame, and pan by half of any
-  // move of its top edge so what's on screen stays put instead of shifting
-  // with the map's new centre.
-  useEffect(() => {
-    const container = mapRef.current
-    if (!map || !container) return
-    let prevTop = container.getBoundingClientRect().top
-    const observer = new ResizeObserver(() => {
-      map.resize()
-      const top = container.getBoundingClientRect().top
-      const delta = top - prevTop
-      prevTop = top
-      if (delta !== 0) map.panBy([0, delta / 2], { duration: 0 })
-    })
-    observer.observe(container)
-    return (): void => observer.disconnect()
-  }, [map, mapRef])
+  } = useMapLayer(map, isLoaded, mapTouchBlocked)
 
   const activeSpot = spotPanel.activeSpot
 
   const mobileBottomInset = spotPanel.mobileBottomInset
-  const mapTouchBlocked =
-    !isDesktop && isSpotOpen && spotPanel.mobileSheetSnap === 'expanded'
+
+  // Hidden while placing the home spot (its instruction banner sits where the
+  // bar does on desktop) and behind a fully expanded mobile sheet.
+  const showLayersBar = activeLayer !== null && !isEditing && !mapTouchBlocked
+  // The bar's layer, held after it's switched off so its icon and label stay
+  // put while the bar fades out.
+  const [barLayer, setBarLayer] = useState(activeLayer)
+  if (activeLayer && activeLayer !== barLayer) setBarLayer(activeLayer)
+  const barLayerButton = MAP_LAYERS.find((b) => b.layer === barLayer)
+
+  // Mobile: the layers bar sits just above whatever covers the bottom of the
+  // map — the spot cards, or the spot sheet while a spot is open.
+  const [carouselHeight, setCarouselHeight] = useState(0)
+  // Until the sheet reports its height (just after a spot opens, or as it
+  // closes), stay on the cards' height rather than dropping to 0 — so the bar
+  // moves once, from the cards to the sheet, instead of dipping in between.
+  const layersBarBottomPx =
+    (isSpotOpen && mobileBottomInset !== null
+      ? mobileBottomInset
+      : carouselHeight) + LAYOUT.topBarGapPx
   // Reference point for spot-card distances: the live GPS fix when we have it,
   // otherwise the home spot — so distances still show with location disabled.
   const distanceOrigin = useMemo(() => {
@@ -432,71 +430,6 @@ export function MapNavigator({
 
   return (
     <div style={{ height: height }} className="flex flex-col">
-      {/* Top bar, outside the map area. Its height is --top-bar-h: 0 or
-          LAYOUT.topBarPx as a layer turns on and off (see TopBarContext /
-          MapShellFrame). The height itself transitions, and the map below is
-          flex-1, so the map shrinks and grows with it frame by frame. The
-          bottom rule is an inset shadow so it vanishes at 0px, where a border
-          would leave a 1px line. */}
-      <div
-        inert={!activeLayer}
-        className="flex h-(--top-bar-h) shrink-0 items-center gap-2 overflow-hidden bg-background px-2 shadow-[inset_0_-1px_0_var(--color-border)] transition-[height] duration-200 ease-out motion-reduce:transition-none"
-      >
-        {/* Layers, left corner: a label, then one button per layer; the
-            active one is highlighted. */}
-        <div className="flex shrink-0 items-center gap-3">
-          <span className="hidden pl-2 text-xs font-medium sm:inline">
-            Layers
-          </span>
-          <div className="flex items-center gap-1">
-            {LAYER_BUTTONS.map(({ layer, label, Icon }) => (
-              <Button
-                key={layer}
-                type="button"
-                variant="ghost"
-                size="icon-circle-sm"
-                aria-label={`${label} layer`}
-                aria-pressed={activeLayer === layer}
-                onClick={() => setActiveLayer(layer)}
-                className={cn(activeLayer === layer && 'bg-accent')}
-              >
-                <Icon />
-              </Button>
-            ))}
-          </div>
-        </div>
-        <div className="flex min-w-0 flex-1 justify-center">
-          {/* Forecast timeline for the active layer — frames from polvo,
-              refreshed with the forecast prewarm (wind 3-hourly ECMWF, swell
-              6-hourly MFWAM). */}
-          {!isEditing && (
-            <WindTimeline
-              layerLabel={
-                LAYER_BUTTONS.find((b) => b.layer === activeLayer)?.label ??
-                'Layer'
-              }
-              isPlaying={isPlaying}
-              togglePlay={togglePlay}
-              bandIndex={bandIndex}
-              bandCount={bandCount}
-              minBandIndex={minBandIndex}
-              setBandIndex={setBandIndex}
-              bandTime={bandTime}
-            />
-          )}
-        </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-circle-sm"
-          onClick={() => setActiveLayer(null)}
-          aria-label="Close layers"
-          className="shrink-0"
-        >
-          <X />
-        </Button>
-      </div>
-
       <div className="relative min-h-0 flex-1 bg-muted">
         <div
           ref={mapRef}
@@ -509,8 +442,69 @@ export function MapNavigator({
 
         {homeSpotOverlay}
 
-        {/* TEMPORARY: zoom + coast-fade readout for tuning the swell fill. */}
-        <ZoomDebugBadge map={map} />
+        {/* Layers bar: the active layer's timeline, shown while a layer is
+            on (picked with the Wind / Swell toggles in the toolbar). On
+            desktop it floats centred at the top, level with the search
+            button; on phones and tablets it spans the width at the bottom,
+            just above the spot cards or sheet. shadcn Card, so it shares the
+            elevated buttons' surface (bg-card = bg-popover) and ring. */}
+        <Card
+          inert={!showLayersBar}
+          style={
+            {
+              height: LAYOUT.topBarPx,
+              '--layers-bar-bottom': `${layersBarBottomPx}px`,
+            } as React.CSSProperties
+          }
+          className={cn(
+            'absolute z-10 flex-row items-center gap-2 overflow-visible rounded-full px-1 py-0 shadow-sm transition-[opacity,translate,bottom] duration-200 ease-out motion-reduce:transition-none',
+            // Mobile: full width, just above the spot cards / sheet.
+            'inset-x-4 bottom-(--layers-bar-bottom)',
+            // Desktop: centred at the search button's level, between the
+            // toolbar and the avatar, so nothing has to move for it.
+            'lg:top-4 lg:right-auto lg:bottom-auto lg:left-1/2 lg:w-[min(36rem,calc(100%-14rem))] lg:-translate-x-1/2',
+            !showLayersBar &&
+              'pointer-events-none translate-y-2 opacity-0 lg:-translate-y-2'
+          )}
+        >
+          {/* Which layer the timeline is playing, same icon as its toggle. */}
+          {barLayerButton && (
+            <span
+              aria-hidden
+              className="-mr-2 flex size-8 shrink-0 items-center justify-center text-blue-500"
+            >
+              <barLayerButton.Icon className="size-4" />
+            </span>
+          )}
+          <div className="flex min-w-0 flex-1 justify-center">
+            {/* Forecast timeline for the active layer — frames from polvo,
+              refreshed with the forecast prewarm (wind 3-hourly ECMWF, swell
+              6-hourly MFWAM). */}
+            {!isEditing && (
+              <WindTimeline
+                layerLabel={barLayerButton?.label ?? 'Layer'}
+                isPlaying={isPlaying}
+                togglePlay={togglePlay}
+                bandIndex={bandIndex}
+                bandCount={bandCount}
+                minBandIndex={minBandIndex}
+                setBandIndex={setBandIndex}
+                bandTime={bandTime}
+                bandTimes={bandTimes}
+              />
+            )}
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-circle-sm"
+            onClick={() => setActiveLayer(null)}
+            aria-label="Close layers"
+            className="shrink-0"
+          >
+            <X />
+          </Button>
+        </Card>
 
         {!isEditing && (
           <TooltipProvider>
@@ -640,10 +634,10 @@ export function MapNavigator({
                     </TooltipContent>
                   </Tooltip>
                 </div>
-                <div className="flex flex-col rounded-md shadow-sm ring-1 ring-foreground/10">
-                  <LayersPopover
-                    active={activeLayer !== null}
-                    onToggle={toggleLayers}
+                <div className="rounded-md shadow-sm ring-1 ring-foreground/10">
+                  <LayersMenu
+                    activeLayer={activeLayer}
+                    setActiveLayer={setActiveLayer}
                   />
                 </div>
                 {isLoading && (
@@ -669,6 +663,7 @@ export function MapNavigator({
             spots={visibleSpots}
             visible={!isSpotOpen}
             onSelectSpot={handleSpotClick}
+            onHeightChange={setCarouselHeight}
             conditions={nowConditions}
             units={cardUnits}
           />

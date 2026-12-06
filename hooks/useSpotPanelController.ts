@@ -11,7 +11,6 @@ import {
 import { useSpotPanel } from '@/contexts/SpotPanelContext'
 import { useSpotNavigation } from '@/hooks/useSpotNavigation'
 import { useBreakpoint } from '@/hooks/useBreakpoint'
-import { useTopBar } from '@/contexts/TopBarContext'
 import { useMobileSpotSheet } from '@/hooks/useMobileSpotSheet'
 import {
   getMobileBottomInset,
@@ -46,7 +45,6 @@ export function useSpotPanelController({
   const { isSpotOpen, closeSpot } = useSpotNavigation()
   const { isSpotPanelDesktop: isDesktop, width: viewportWidth } =
     useBreakpoint()
-  const { topBarPx } = useTopBar()
   const panelRef = useRef<HTMLDivElement>(null)
 
   const [rendered, setRendered] = useState(isSpotOpen)
@@ -70,15 +68,12 @@ export function useSpotPanelController({
     (snap: SpotSheetSnap): void => {
       spotPanel.setMobileSheetSnap(snap)
       spotPanel.setMobileBottomInset(
-        snap === 'closed'
-          ? null
-          : getMobileBottomInset(snap, topBarPx, viewportWidth)
+        snap === 'closed' ? null : getMobileBottomInset(snap, viewportWidth)
       )
     },
     [
       spotPanel.setMobileBottomInset,
       spotPanel.setMobileSheetSnap,
-      topBarPx,
       viewportWidth,
     ]
   )

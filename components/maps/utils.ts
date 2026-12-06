@@ -149,6 +149,7 @@ export function createMap(options: CreateMapOptions): mapboxgl.Map {
     style,
     center,
     zoom,
+    minZoom: CONFIG.map.defaults.minZoom,
     bearing: 0,
     maxPitch: 0,
     attributionControl: false,

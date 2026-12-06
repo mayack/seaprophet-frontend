@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import useEmblaCarousel from 'embla-carousel-react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 
 interface ViewportSpotsCarouselProps {
   spots: SpotSummary[]
@@ -16,6 +16,8 @@ interface ViewportSpotsCarouselProps {
   onSelectSpot: (spot: SpotSummary) => void
   conditions?: Record<string, NowConditions>
   units?: UserUnits
+  /** Reports the strip's height (px; 0 while it renders nothing). */
+  onHeightChange?: (px: number) => void
 }
 
 export function ViewportSpotsCarousel({
@@ -24,7 +26,27 @@ export function ViewportSpotsCarousel({
   onSelectSpot,
   conditions,
   units,
+  onHeightChange,
 }: ViewportSpotsCarouselProps): React.JSX.Element | null {
+  const rootRef = useRef<HTMLDivElement>(null)
+  const hasSpots = spots.length > 0
+
+  // Let the map stack things above the strip (the layers bar on mobile).
+  useEffect(() => {
+    if (!onHeightChange) return undefined
+    const root = rootRef.current
+    if (!root) {
+      onHeightChange(0)
+      return undefined
+    }
+    const observer = new ResizeObserver(() => onHeightChange(root.offsetHeight))
+    observer.observe(root)
+    return (): void => {
+      observer.disconnect()
+      onHeightChange(0)
+    }
+  }, [onHeightChange, hasSpots])
+
   const [emblaRef, emblaApi] = useEmblaCarousel({
     align: 'start',
     containScroll: 'keepSnaps',
@@ -70,6 +92,7 @@ export function ViewportSpotsCarousel({
 
   return (
     <div
+      ref={rootRef}
       className={cn(
         'absolute inset-x-0 bottom-0 z-30 transition-opacity duration-300',
         visible

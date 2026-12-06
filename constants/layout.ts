@@ -1,9 +1,11 @@
 /**
- * App-shell layout constants. The top bar's height is set once here and
- * exposed to CSS as `--top-bar-h` (on MapShellFrame), so Tailwind classes
- * and JS layout math read the same number.
+ * App-shell layout constants. The layers bar floats over the map: centred at
+ * the top on desktop, level with the search button and avatar; on mobile it
+ * sits a gap above the spot cards or sheet at the bottom.
  */
 export const LAYOUT = {
-  /** Height of the bar above the map while it's shown (px). */
-  topBarPx: 44,
+  /** Height of the floating layers bar (px). */
+  topBarPx: 40,
+  /** Gap between the bar and what it sits next to (px). */
+  topBarGapPx: 12,
 } as const

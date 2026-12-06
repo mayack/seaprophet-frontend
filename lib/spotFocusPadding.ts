@@ -7,18 +7,17 @@ export type SpotSheetSnap = 'closed' | 'peek' | 'expanded'
 const SSR_VIEWPORT_HEIGHT = 800
 
 /**
- * Mobile bottom-sheet height (px). `topBarPx` is the top bar's current height
- * (0 while hidden). Safe during SSR when viewport height is omitted.
+ * Mobile bottom-sheet height (px). Safe during SSR when viewport height is
+ * omitted.
  */
 export function getMobilePanelHeightPx(
-  topBarPx: number,
   viewportHeight = typeof window !== 'undefined'
     ? window.innerHeight
     : SSR_VIEWPORT_HEIGHT
 ): number {
   return Math.max(
     0,
-    Math.round(viewportHeight - topBarPx - SPOT_PANEL.mobileTopClearancePx)
+    Math.round(viewportHeight - SPOT_PANEL.mobileTopClearancePx)
   )
 }
 
@@ -60,10 +59,9 @@ export function getMobilePeekLoadingSpinnerHeightPx(
 /** Visible bottom-sheet height on mobile for a given snap (px). */
 export function getMobileBottomInset(
   snap: SpotSheetSnap,
-  topBarPx: number,
   viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 0
 ): number {
-  if (snap === 'expanded') return getMobilePanelHeightPx(topBarPx)
+  if (snap === 'expanded') return getMobilePanelHeightPx()
   if (snap === 'peek') return getMobilePeekVisiblePx(viewportWidth)
   return 0
 }
@@ -72,8 +70,7 @@ export function getMobileBottomInset(
 export function getSpotFocusPadding(
   isDesktop: boolean,
   viewportWidth: number,
-  mobileBottomInset: number | null,
-  topBarPx: number
+  mobileBottomInset: number | null
 ): {
   top: number
   bottom: number
@@ -82,10 +79,8 @@ export function getSpotFocusPadding(
 } {
   const innerWidth =
     typeof window !== 'undefined' ? window.innerWidth : viewportWidth
-  // The map sits below the top bar, so its height is the viewport's minus the bar.
   const mapHeight =
-    (typeof window !== 'undefined' ? window.innerHeight : SSR_VIEWPORT_HEIGHT) -
-    topBarPx
+    typeof window !== 'undefined' ? window.innerHeight : SSR_VIEWPORT_HEIGHT
 
   if (isDesktop) {
     return {
@@ -100,7 +95,7 @@ export function getSpotFocusPadding(
     top: 0,
     bottom: Math.min(
       mapHeight - 1,
-      mobileBottomInset ?? getMobileBottomInset('peek', topBarPx)
+      mobileBottomInset ?? getMobileBottomInset('peek')
     ),
     left: 0,
     right: 0,

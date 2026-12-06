@@ -23,8 +23,13 @@ import type { ParticleField } from './particleEngine'
  * the two cross-fade, so neither a new frame nor a re-render ever flashes.
  */
 
-/** Fill ramp entry: [value, r, g, b]. Colours blend smoothly between stops. */
-export type FillStop = [number, number, number, number]
+/**
+ * Fill ramp entry: [value, r, g, b] or [value, r, g, b, alpha] (alpha 0..1,
+ * default 1). Colour and alpha blend smoothly between stops.
+ */
+export type FillStop =
+  | [number, number, number, number]
+  | [number, number, number, number, number]
 
 export interface FieldFillStyle {
   colorStops: FillStop[]
@@ -79,8 +84,13 @@ interface Extent {
   ySouth: number
 }
 
+// TEMPORARY: off to compare the fill's hard edge with Mapbox's coastline.
+// Set back to true to restore the fade.
+const COAST_FADE_ENABLED = false
+
 /** The coast fade's width on screen, in CSS px, at `zoom`. */
 export function coastFadeScreenPx(zoom: number): number {
+  if (!COAST_FADE_ENABLED) return 0
   const stops = COAST_FADE_STOPS
   if (zoom <= stops[0][0]) return stops[0][1]
   for (let k = 1; k < stops.length; k++) {
@@ -141,20 +151,21 @@ function boxBlur(
   }
 }
 
-/** RGB lookup, LUT_SIZE entries spanning 0..the last stop's value. */
+/** RGBA lookup, LUT_SIZE entries spanning 0..the last stop's value. */
 function buildLut(stops: FillStop[]): Uint8ClampedArray {
-  const lut = new Uint8ClampedArray(LUT_SIZE * 3)
+  const lut = new Uint8ClampedArray(LUT_SIZE * 4)
   const max = stops[stops.length - 1][0]
   for (let i = 0; i < LUT_SIZE; i++) {
     const value = (i / (LUT_SIZE - 1)) * max
     let k = 0
     while (k < stops.length - 2 && value > stops[k + 1][0]) k++
-    const [v0, r0, g0, b0] = stops[k]
-    const [v1, r1, g1, b1] = stops[k + 1]
+    const [v0, r0, g0, b0, a0 = 1] = stops[k]
+    const [v1, r1, g1, b1, a1 = 1] = stops[k + 1]
     const t = Math.max(0, Math.min(1, (value - v0) / (v1 - v0)))
-    lut[i * 3] = r0 + (r1 - r0) * t
-    lut[i * 3 + 1] = g0 + (g1 - g0) * t
-    lut[i * 3 + 2] = b0 + (b1 - b0) * t
+    lut[i * 4] = r0 + (r1 - r0) * t
+    lut[i * 4 + 1] = g0 + (g1 - g0) * t
+    lut[i * 4 + 2] = b0 + (b1 - b0) * t
+    lut[i * 4 + 3] = 255 * (a0 + (a1 - a0) * t)
   }
   return lut
 }
@@ -533,13 +544,15 @@ export class FieldFill {
         const lon = ext.west + (i + 0.5) * lonStep
         const s = field.sample(frame, lon, lats[j])
         if (!s) continue
-        const k = Math.min(LUT_SIZE - 1, Math.round(s.value * lutScale)) * 3
+        const k = Math.min(LUT_SIZE - 1, Math.round(s.value * lutScale)) * 4
         const o = (j * w + i) * 4
         data[o] = lut[k]
         data[o + 1] = lut[k + 1]
         data[o + 2] = lut[k + 2]
         const a = t >= 1 ? 255 : 255 * t * t * (3 - 2 * t)
-        data[o + 3] = a
+        data[o + 3] = (a * lut[k + 3]) / 255
+        // Particles follow the coast only, not the ramp's alpha: crests stay
+        // on calm water the fill leaves clear.
         alpha[j * w + i] = a
       }
     }
@@ -592,6 +605,9 @@ export class FieldFill {
             'raster-opacity': 0,
             'raster-fade-duration': 0,
             'raster-resampling': 'linear',
+            // Unlit: Mapbox Standard shades every layer by its light preset
+            // (dusk in the dark map), which tinted the ramp dark.
+            'raster-emissive-strength': 1,
           },
           ...(this.usesSlots() ? { slot: FILL_SLOT } : {}),
         },

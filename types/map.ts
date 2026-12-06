@@ -95,6 +95,8 @@ export interface MapDefaults {
   center: Coordinates
   /** Default zoom level */
   zoom: number
+  /** Furthest the user can zoom out (keeps the whole-globe view out of reach). */
+  minZoom: number
   /** Default container height */
   height: string
 }

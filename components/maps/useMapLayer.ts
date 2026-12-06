@@ -12,7 +12,6 @@ import { useTopBar, type MapLayer } from '@/contexts/TopBarContext'
 export interface UseMapLayerReturn {
   activeLayer: MapLayer | null
   setActiveLayer: (layer: MapLayer | null) => void
-  toggleLayers: () => void
   /** Frame index into the layer's times (3-hourly wind, 6-hourly swell). */
   bandIndex: number
   setBandIndex: (index: number) => void
@@ -47,7 +46,7 @@ const SOURCES: Record<MapLayer, LayerSource> = {
       return meta ? { times: meta.times, field: createWindField(meta) } : null
     },
     fetchFrame: fetchWindFrame,
-    // 1.5 s per 3h frame sweeps the 7-day timeline in ~85 s.
+    // 1.5 s per 3h frame sweeps the 5-day timeline in ~60 s.
     playIntervalMs: 1500,
   },
   swell: {
@@ -59,15 +58,26 @@ const SOURCES: Record<MapLayer, LayerSource> = {
         : null
     },
     fetchFrame: fetchSwellFrame,
-    // 6h frames, played slowly so the sea doesn't churn: 7 days in ~84 s.
+    // 6h frames, played slowly so the sea doesn't churn: 5 days in ~60 s.
     playIntervalMs: 3000,
   },
 }
 
 const SCRUB_TRANSITION_MS = 350
-// Timeline length assumed before a layer's meta arrives (7 days of 3h bands).
+// Timeline length assumed before a layer's meta arrives (5 days of 3h bands).
 // Only affects the scrubber's initial extent; the real count replaces it.
-const FALLBACK_BAND_COUNT = 56
+const FALLBACK_BAND_COUNT = 40
+// Forecast length shown, matching polvo's FORECAST_DAYS. Also trims a longer
+// meta (an older polvo, or meta cached in Redis from before the change).
+const FORECAST_DAYS = 5
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** Frames within FORECAST_DAYS of the first one. */
+function withinForecast(times: string[]): string[] {
+  if (times.length === 0) return times
+  const end = new Date(`${times[0]}:00Z`).getTime() + FORECAST_DAYS * DAY_MS
+  return times.filter((t) => new Date(`${t}:00Z`).getTime() < end)
+}
 
 /**
  * Index of the frame at or just before the real clock — the timeline's "Now".
@@ -94,11 +104,16 @@ function nowFrameIndex(times: string[]): number {
  */
 export function useMapLayer(
   map: mapboxgl.Map | null,
-  isLoaded: boolean
+  isLoaded: boolean,
+  /**
+   * Pause the particles and hold playback (e.g. while the mobile spot sheet
+   * covers the map); both pick up again when this goes false.
+   */
+  suspended = false
 ): UseMapLayerReturn {
   // The active layer lives in TopBarContext: the bar above the map shows
   // only while a layer is on.
-  const { activeLayer, setActiveLayer, toggleLayers } = useTopBar()
+  const { activeLayer, setActiveLayer } = useTopBar()
   const [bandIndex, setBandIndexState] = useState(0)
   // Left edge of the usable timeline (the "Now" frame). Frames before it are
   // in the past and hidden from the scrubber.
@@ -112,6 +127,8 @@ export function useMapLayer(
   const framesRef = useRef(new Map<string, Uint8Array>())
   // Guards against a slow frame fetch landing after the user scrubbed on.
   const wantedFrameRef = useRef(0)
+  // Read when an engine is created, so one made while suspended starts paused.
+  const suspendedRef = useRef(suspended)
 
   const loadFrame = useCallback(
     async (layer: MapLayer, index: number): Promise<Uint8Array | null> => {
@@ -130,16 +147,18 @@ export function useMapLayer(
     let cancelled = false
 
     const engine = new ParticleEngine(map)
+    engine.setPaused(suspendedRef.current)
     engineRef.current = engine
     let fill: FieldFill | null = null
 
     void (async () => {
       const loaded = await SOURCES[activeLayer].load()
       if (cancelled || !loaded) return
-      const start = nowFrameIndex(loaded.times)
+      const times = withinForecast(loaded.times)
+      const start = nowFrameIndex(times)
       const frame = await loadFrame(activeLayer, start)
       if (cancelled || !frame) return
-      setTimes(loaded.times)
+      setTimes(times)
       setMinBandIndex(start)
       wantedFrameRef.current = start
       setBandIndexState(start)
@@ -165,6 +184,11 @@ export function useMapLayer(
     }
   }, [map, isLoaded, activeLayer, loadFrame])
 
+  useEffect(() => {
+    suspendedRef.current = suspended
+    engineRef.current?.setPaused(suspended)
+  }, [suspended])
+
   const togglePlay = useCallback((): void => {
     setIsPlaying((v) => !v)
   }, [])
@@ -173,7 +197,9 @@ export function useMapLayer(
   // pass via the same memoized loader the scrubber uses, so the second loop
   // is perfectly smooth even on slow networks.
   useEffect(() => {
-    if (!isPlaying || !activeLayer || !times) return
+    // Suspended: hold the current frame; isPlaying stays on, so playback
+    // carries on from here once the map is uncovered.
+    if (!isPlaying || suspended || !activeLayer || !times) return
     const layer = activeLayer
     const { playIntervalMs } = SOURCES[layer]
     const count = times.length
@@ -192,7 +218,7 @@ export function useMapLayer(
       })
     }, playIntervalMs)
     return (): void => clearInterval(timer)
-  }, [isPlaying, activeLayer, times, minBandIndex, loadFrame])
+  }, [isPlaying, suspended, activeLayer, times, minBandIndex, loadFrame])
 
   const setBandIndex = useCallback(
     (index: number): void => {
@@ -216,7 +242,6 @@ export function useMapLayer(
   return {
     activeLayer,
     setActiveLayer,
-    toggleLayers,
     bandIndex,
     setBandIndex,
     bandCount: times?.length ?? FALLBACK_BAND_COUNT,

@@ -98,11 +98,14 @@ export function SpotBox(): React.JSX.Element | null {
       data-snap={!isDesktop && isSpotOpen ? snap : undefined}
       style={!isDesktop ? sheetStyle : undefined}
       className={cn(
-        'fixed inset-x-0 bottom-0 z-40 mx-auto flex h-[calc(100dvh-var(--top-bar-h)-68px)] min-h-0 max-w-md flex-col overflow-hidden rounded-t-xl bg-background shadow-xl ring-1 ring-foreground/10 select-none',
+        'fixed inset-x-0 bottom-0 z-40 mx-auto flex h-[calc(100dvh-68px)] min-h-0 max-w-md flex-col overflow-hidden rounded-t-xl bg-background shadow-xl ring-1 ring-foreground/10 select-none',
         // Between sm and lg the sheet is centred and wide enough to reach the
         // map toolbar — cap it so it stops short of the buttons on both sides.
         'sm:max-w-[min(42rem,calc(100%-9rem))]',
-        'lg:top-[calc(var(--top-bar-h)+1rem)] lg:right-4 lg:bottom-4 lg:left-auto lg:mx-0 lg:h-auto lg:w-168 lg:max-w-168 lg:rounded-xl',
+        // Desktop: top-17 (68px) clears the top row of map controls (top-4 +
+        // the 40px avatar / layers bar + a 12px gap), so it starts at the
+        // same place whether or not the layers bar is open.
+        'lg:top-17 lg:right-4 lg:bottom-4 lg:left-auto lg:mx-0 lg:h-auto lg:w-168 lg:max-w-168 lg:rounded-xl',
         'xl:w-200 xl:max-w-200',
         'md:transition-transform md:duration-300 md:ease-out',
         isSpotOpen ? 'pointer-events-auto' : 'pointer-events-none',

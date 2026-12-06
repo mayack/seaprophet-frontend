@@ -6,7 +6,6 @@ import {
   getSpotFocusPadding,
 } from '@/lib/spotFocusPadding'
 import { useBreakpoint } from '@/hooks/useBreakpoint'
-import { useTopBar } from '@/contexts/TopBarContext'
 import type { MapCamera } from '@/components/maps/mapCamera'
 
 const SELECTED_SPOT_ZOOM = 13
@@ -45,7 +44,6 @@ export function useSpotCamera({
   isDirectSpotLink,
 }: UseSpotCameraOptions): { resetFocus: () => void } {
   const { width: viewportWidth } = useBreakpoint()
-  const { topBarPx } = useTopBar()
 
   useEffect(() => {
     if (!camera || !isLoaded || !isSpotOpen || !activeSpot) return
@@ -56,12 +54,11 @@ export function useSpotCamera({
     // thing that reframes — see paddingKey).
     const focusBottomInset = isDesktop
       ? mobileBottomInset
-      : getMobileBottomInset('peek', topBarPx, viewportWidth)
+      : getMobileBottomInset('peek', viewportWidth)
     const padding = getSpotFocusPadding(
       isDesktop,
       viewportWidth,
-      focusBottomInset,
-      topBarPx
+      focusBottomInset
     )
     const paddingKey = isDesktop
       ? `r:${viewportWidth}`
@@ -83,7 +80,6 @@ export function useSpotCamera({
     activeSpot,
     mobileBottomInset,
     viewportWidth,
-    topBarPx,
     isDirectSpotLink,
   ])
 

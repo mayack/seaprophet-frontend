@@ -1,8 +1,18 @@
 import type mapboxgl from 'mapbox-gl'
 import type { FieldFillStyle } from './fieldFill'
+import { CanvasOverlayLayer, PARTICLES_LAYER_ID } from './canvasOverlayLayer'
+import { CrowdGrid } from './crowdGrid'
+import { GlobeCulling } from './globeCulling'
+import { layerBeforeId } from './mapLayerStack'
+import {
+  zoomDensityFactor,
+  zoomSizeFactor,
+  zoomSpeedFactor,
+} from './particleZoom'
 
 /**
- * Windy-style animated particles as a Canvas2D overlay, for any flow field
+ * Windy-style animated particles, drawn with Canvas2D and shown through a GL
+ * layer under the map's pins (canvasOverlayLayer.ts), for any flow field
  * the map shows: wind, swell. Each field decodes its own frames and supplies
  * its colour ramp (see ParticleField); everything else here is shared.
  *
@@ -29,38 +39,50 @@ import type { FieldFillStyle } from './fieldFill'
  * level, so a frame is a few dozen strokes, not thousands.
  */
 
-const LINE_WIDTH = 1.1
+const LINE_WIDTH = 1.3
+// Lines never get thinner than this when zoomed out (the zoom size scales
+// LINE_WIDTH); thinner, faded tails all but vanished.
+const MIN_LINE_WIDTH = 1
 // Crests: half-length of the line across the direction of travel. Kept
 // straight: bowing the middle forward made a chevron, which read as birds
 // or planes flying rather than waves.
 const CREST_HALF_PX = 3
-// Tail: one stored position every TRAIL_STEP frames, TRAIL_POINTS of them, so
-// a tail spans ~TRAIL_POINTS × TRAIL_STEP frames of travel (about as long as
-// the old fading trails looked).
-const TRAIL_POINTS = 10
+// Tail: one stored position every TRAIL_STEP frames, TRAIL_POINTS of them.
+// The drawn tail is a fixed STREAK_LENGTH_PX (× the zoom size) traced back
+// along that path, so speed shows in how fast streaks move, not how long they
+// are; a path shorter than that (slow air, just spawned) is extended
+// straight back along the flow.
+const TRAIL_POINTS = 12
+const STREAK_LENGTH_PX = 28
+// A tail's opacity falls off as (1 − distance from head / length)^this, so
+// only the head is solid and the rest trails away rather than reading as a
+// stripe. Drawn in pieces of at most TAIL_PIECE_PX so the fade is smooth.
+const TAIL_FADE_POWER = 2
+const TAIL_PIECE_PX = 2
 const TRAIL_STEP = 2
 // While the camera is moving, every frame would re-project every tail point.
 // Only the newest few are re-projected and drawn then; the full tail comes
 // back on the first frame after the move.
 const MOVING_TRAIL_POINTS = 3
 // Alpha is quantised into this many levels to batch strokes.
-const ALPHA_LEVELS = 6
-// Target on-screen speed: a fresh ~8 m/s breeze moves ~1.4 px/frame. The
-// geographic step per frame is derived from this against the current
-// meters-per-pixel, so motion feels equally alive at every zoom.
+const ALPHA_LEVELS = 10
+// Target on-screen speed: a fresh ~8 m/s breeze moves ~1.4 px/frame at
+// coastal zooms. The geographic step per frame is derived from this against
+// the current meters-per-pixel, scaled down when zoomed out (particleZoom.ts).
 const TARGET_PX_PER_FRAME_AT_8MS = 1.4
 // Random tries to place a respawning particle somewhere the field allows
 // (e.g. on water) before giving up for this frame.
 const SPAWN_TRIES = 10
-// A 1 m/s particle advances 0.18 px/frame, so an honest tail in calm air is
-// a couple of pixels long and invisible against a dark basemap. Tails shorter
-// than this are drawn as a dash of this length along the flow; the colour
-// ramp still reports the true speed.
-const MIN_TAIL_PX = 2
 // A single frame's step longer than this is a wrap (antimeridian, globe
 // horizon), not motion: respawn rather than draw a line across the screen.
 const MAX_STEP_PX = 20
 const MAX_PARTICLES = 6000
+// A particle this far past the screen edge has left the view: respawn it
+// inside rather than keep spending it off screen. Leaves room for its tail.
+const OFFSCREEN_MARGIN_PX = 40
+// Of the SPAWN_TRIES, how many insist on a below-average crowding cell
+// (see CrowdGrid).
+const SPARSE_SPAWN_TRIES = 6
 // Below this visibility (see setVisibility) a particle is as good as hidden:
 // respawn it somewhere it shows rather than spend it on an invisible spot.
 const MIN_VISIBILITY = 0.05
@@ -79,7 +101,10 @@ export interface ParticleStyle {
    * like a wave front (swell).
    */
   shape: 'streak' | 'crest'
-  /** On-screen speed relative to the wind's (1 = 8 m/s → 1.4 px/frame). */
+  /**
+   * Multiplier on the base on-screen speed (1 = 8 m/s → 1.4 px/frame at
+   * coastal zooms; slower zoomed out).
+   */
   speedScale: number
   /** One particle per this many CSS px² of canvas. */
   pxPerParticle: number
@@ -89,15 +114,26 @@ export interface ParticleStyle {
   /** Fade in after spawning and out before dying, so neither pops. */
   fadeInFrames: number
   fadeOutFrames: number
+  /**
+   * Exaggerates speed differences: on-screen speed goes as
+   * (speed / 8 m/s)^speedContrast, so above 1 fast flow pulls further ahead
+   * of slow (8 m/s itself is unchanged). Default 1, proportional.
+   */
+  speedContrast?: number
 }
 
-/** The wind look, and the default: ≈260 streaks on a 1440×900 viewport. */
+/** The wind look, and the default: ≈590 streaks on a 1440×900 viewport at zoom 8. */
 const STREAK_STYLE: ParticleStyle = {
   shape: 'streak',
-  speedScale: 1,
-  pxPerParticle: 5000,
-  minLifeFrames: 60,
-  maxLifeFrames: 120,
+  // ≈1.8 px/frame at 8 m/s; with speedContrast, ≈0.6 at 4 m/s, ≈5 at 16.
+  speedScale: 1.3,
+  speedContrast: 1.5,
+  pxPerParticle: 2200,
+  // Streaks live until they drift off screen (see OFFSCREEN_MARGIN_PX); this
+  // long lifetime (30–60 s) only recycles the few stuck circling in place,
+  // so the flow doesn't twinkle with constant fade-outs.
+  minLifeFrames: 1800,
+  maxLifeFrames: 3600,
   fadeInFrames: 8,
   fadeOutFrames: 15,
 }
@@ -187,6 +223,7 @@ export type VisibilityFn = (lon: number, lat: number) => number | null
 export class ParticleEngine {
   private map: mapboxgl.Map
   private canvas: HTMLCanvasElement
+  private layer: CanvasOverlayLayer
   private ctx: CanvasRenderingContext2D
   private field: ParticleField | null = null
   private style: ParticleStyle = STREAK_STYLE
@@ -200,12 +237,17 @@ export class ParticleEngine {
   private blendDuration = 0
   private particles: Particle[] = []
   private raf = 0
+  private paused = false
   private width = 0 // CSS px
   private height = 0
   // Bumped on every camera change; cached tail projections from an older
   // epoch are stale.
   private epoch = 0
   private moving = false
+  // This frame's particle size by zoom (zoomSizeFactor).
+  private zoomSize = 1
+  private crowd = new CrowdGrid()
+  private globe: GlobeCulling
   // Segment buffers per (colour, alpha level): x0,y0,x1,y1 runs.
   private buckets: number[][] = []
   private resizeHandler = (): void => this.resize()
@@ -222,13 +264,11 @@ export class ParticleEngine {
 
   constructor(map: mapboxgl.Map) {
     this.map = map
+    this.globe = new GlobeCulling(map)
+    // Drawn off-DOM, then shown through a GL layer in the map's own stack,
+    // under the pins and clusters (see CanvasOverlayLayer).
     this.canvas = document.createElement('canvas')
-    // No z-index: appended last inside the map container it paints above the
-    // GL canvas by DOM order, while the app's positioned UI overlays (buttons,
-    // scrubber pill), which come later in the DOM, still paint above it.
-    this.canvas.style.cssText =
-      'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;'
-    map.getContainer().appendChild(this.canvas)
+    this.layer = new CanvasOverlayLayer(this.canvas)
     const ctx = this.canvas.getContext('2d')
     if (!ctx) throw new Error('2d canvas unavailable')
     this.ctx = ctx
@@ -237,7 +277,20 @@ export class ParticleEngine {
     map.on('movestart', this.moveStartHandler)
     map.on('move', this.moveHandler)
     map.on('moveend', this.moveEndHandler)
+    // A style swap (theme toggle) drops custom layers: add it back.
+    map.on('style.load', this.addLayer)
+    this.addLayer()
     this.loop()
+  }
+
+  /** Put the overlay layer in the map, under the pins, if it isn't there. */
+  private addLayer = (): void => {
+    if (this.map.getLayer(PARTICLES_LAYER_ID)) return
+    try {
+      this.map.addLayer(this.layer, layerBeforeId(this.map, PARTICLES_LAYER_ID))
+    } catch {
+      // Style still loading; style.load adds it.
+    }
   }
 
   setField(field: ParticleField, frame: Uint8Array): void {
@@ -272,13 +325,36 @@ export class ParticleEngine {
     this.frame = frame
   }
 
+  /**
+   * Stop animating and hide the particles (e.g. while a sheet covers the
+   * map), or bring them back. Resuming reseeds, so the flow restarts fresh
+   * for wherever the map is now rather than from stale positions.
+   */
+  setPaused(paused: boolean): void {
+    if (paused === this.paused) return
+    this.paused = paused
+    if (paused) {
+      cancelAnimationFrame(this.raf)
+      this.layer.visible = false
+      this.map.triggerRepaint()
+      return
+    }
+    this.layer.visible = true
+    this.epoch++
+    this.seed()
+    this.loop()
+  }
+
   destroy(): void {
     cancelAnimationFrame(this.raf)
     this.map.off('resize', this.resizeHandler)
     this.map.off('movestart', this.moveStartHandler)
     this.map.off('move', this.moveHandler)
     this.map.off('moveend', this.moveEndHandler)
-    this.canvas.remove()
+    this.map.off('style.load', this.addLayer)
+    if (this.map.getLayer(PARTICLES_LAYER_ID)) {
+      this.map.removeLayer(PARTICLES_LAYER_ID)
+    }
   }
 
   /** Size the backing store at device resolution so 1px lines stay crisp. */
@@ -296,9 +372,12 @@ export class ParticleEngine {
   }
 
   private particleTarget(): number {
+    const density = zoomDensityFactor(this.map.getZoom())
     return Math.min(
       MAX_PARTICLES,
-      Math.round((this.width * this.height) / this.style.pxPerParticle)
+      Math.round(
+        (this.width * this.height * density) / this.style.pxPerParticle
+      )
     )
   }
 
@@ -335,15 +414,20 @@ export class ParticleEngine {
    * the particle stays dead until a later respawn finds a spot.
    */
   private respawn(p: Particle): void {
-    const bounds = this.map.getBounds()
     let placed = false
-    if (bounds) {
-      const sw = bounds.getSouthWest()
-      const ne = bounds.getNorthEast()
+    if (this.width > 0 && this.height > 0) {
       for (let i = 0; i < SPAWN_TRIES && !placed; i++) {
-        p.lon = sw.lng + Math.random() * (ne.lng - sw.lng)
-        p.lat = sw.lat + Math.random() * (ne.lat - sw.lat)
+        // A random screen point, in an emptier-than-average cell for the
+        // first SPARSE_SPAWN_TRIES (falls back to anywhere after).
+        const x = Math.random() * this.width
+        const y = Math.random() * this.height
+        if (i < SPARSE_SPAWN_TRIES && !this.crowd.isSparse(x, y)) continue
+        const ll = this.map.unproject([x, y])
+        p.lon = ll.lng
+        p.lat = ll.lat
         placed = this.canOccupy(p.lon, p.lat)
+        // Count it now, so respawns this frame spread out too.
+        if (placed) this.crowd.add(x, y)
       }
     }
     p.age = 0
@@ -362,6 +446,25 @@ export class ParticleEngine {
     p.dx = 0
     p.dy = 0
     p.shown = placed ? this.placeAt(p.lon, p.lat) : 0
+  }
+
+  /**
+   * Count particles per crowding cell, and start fading out the extras in
+   * any overfull cell (where flows converge).
+   */
+  private thinCrowds(): void {
+    this.crowd.reset(this.width, this.height)
+    for (const p of this.particles) {
+      if (p.life > 0) this.crowd.add(p.x, p.y)
+    }
+    const { fadeOutFrames } = this.style
+    for (const p of this.particles) {
+      // Already fading out: leave it be.
+      if (p.life - p.age <= fadeOutFrames) continue
+      if (!this.crowd.isOverfull(p.x, p.y)) continue
+      p.life = p.age + fadeOutFrames
+      this.crowd.remove(p.x, p.y)
+    }
   }
 
   private seed(): void {
@@ -402,6 +505,7 @@ export class ParticleEngine {
   private canOccupy(lon: number, lat: number): boolean {
     const field = this.field
     if (!field || !this.frame) return true
+    if (!this.globe.isNearSide(lon, lat)) return false
     if (this.placeAt(lon, lat) === 0) return false
     return field.sample(this.frame, lon, lat) !== null
   }
@@ -447,11 +551,15 @@ export class ParticleEngine {
       p.x = pt.x
       p.y = pt.y
     }
+    const contrast = this.style.speedContrast ?? 1
+    const step = contrast === 1 ? dt : dt * Math.pow(speed / 8, contrast - 1)
     const latRad = (p.lat * Math.PI) / 180
-    p.lat += (v * dt) / 111320
-    p.lon += (u * dt) / (111320 * Math.max(0.1, Math.cos(latRad)))
+    p.lat += (v * step) / 111320
+    p.lon += (u * step) / (111320 * Math.max(0.1, Math.cos(latRad)))
     p.lat = Math.max(-89.9, Math.min(89.9, p.lat))
-    p.shown = this.placeAt(p.lon, p.lat)
+    p.shown = this.globe.isNearSide(p.lon, p.lat)
+      ? this.placeAt(p.lon, p.lat)
+      : 0
     if (p.shown === 0) {
       this.respawn(p)
       return false
@@ -459,6 +567,15 @@ export class ParticleEngine {
     p.color = colorIndex(field.colorStops, s.value)
 
     const to = this.map.project([p.lon, p.lat])
+    if (
+      to.x < -OFFSCREEN_MARGIN_PX ||
+      to.y < -OFFSCREEN_MARGIN_PX ||
+      to.x > this.width + OFFSCREEN_MARGIN_PX ||
+      to.y > this.height + OFFSCREEN_MARGIN_PX
+    ) {
+      this.respawn(p)
+      return false
+    }
     const dx = to.x - p.x
     const dy = to.y - p.y
     if (dx * dx + dy * dy > MAX_STEP_PX * MAX_STEP_PX) {
@@ -488,19 +605,27 @@ export class ParticleEngine {
     const ctx = this.ctx
     ctx.clearRect(0, 0, this.width, this.height)
     if (!this.field || !this.frame) return
+    this.globe.update()
 
     const center = this.map.getCenter()
     const metersPerPixel =
       (156543.03 * Math.cos((center.lat * Math.PI) / 180)) /
       Math.pow(2, this.map.getZoom())
     // Seconds of advection per animation frame to hit the target speed.
+    this.zoomSize = zoomSizeFactor(this.map.getZoom())
     const dt =
-      (TARGET_PX_PER_FRAME_AT_8MS * this.style.speedScale * metersPerPixel) / 8
+      (TARGET_PX_PER_FRAME_AT_8MS *
+        this.style.speedScale *
+        zoomSpeedFactor(this.map.getZoom()) *
+        metersPerPixel) /
+      8
 
     const target = this.particleTarget()
     if (this.particles.length > target) this.particles.length = target
     while (this.particles.length < target)
       this.particles.push(this.newParticle())
+
+    this.thinCrowds()
 
     for (const bucket of this.buckets) bucket.length = 0
     const blend = this.blendT()
@@ -510,8 +635,10 @@ export class ParticleEngine {
       else this.collectTail(p)
     }
 
-    ctx.lineWidth = LINE_WIDTH
-    ctx.lineCap = 'round'
+    ctx.lineWidth = Math.max(MIN_LINE_WIDTH, LINE_WIDTH * this.zoomSize)
+    // Butt caps on streaks: a tail is many short pieces at different alphas,
+    // and round caps overlapping at each join beaded it.
+    ctx.lineCap = this.style.shape === 'streak' ? 'butt' : 'round'
     for (let b = 0; b < this.buckets.length; b++) {
       const seg = this.buckets[b]
       if (seg.length === 0) continue
@@ -523,6 +650,8 @@ export class ParticleEngine {
       }
       ctx.stroke()
     }
+    // Show this frame through the GL layer.
+    this.map.triggerRepaint()
   }
 
   /**
@@ -545,9 +674,10 @@ export class ParticleEngine {
     if (life <= 0) return
     const len = Math.hypot(p.dx, p.dy)
     if (len === 0) return
+    const half = CREST_HALF_PX * this.zoomSize
     // Perpendicular to the step (dx, dy).
-    const hx = (-p.dy / len) * CREST_HALF_PX
-    const hy = (p.dx / len) * CREST_HALF_PX
+    const hx = (-p.dy / len) * half
+    const hy = (p.dx / len) * half
     this.queue(
       p.color * ALPHA_LEVELS,
       life,
@@ -576,38 +706,78 @@ export class ParticleEngine {
       if (!this.moving) p.epoch = this.epoch
     }
 
-    const segments = shown // head→newest stored, then between stored points
+    // Trace back from the head until the tail is `length` long, newest part
+    // brightest, fading towards the end.
+    const length = STREAK_LENGTH_PX * this.zoomSize
     const colorBase = p.color * ALPHA_LEVELS
     let prevX = p.x
     let prevY = p.y
-    let tailLen = 0
-    for (let k = 0; k < shown; k++) {
+    let drawn = 0
+    for (let k = 0; k < shown && drawn < length; k++) {
       const i = (p.head - k + TRAIL_POINTS) % TRAIL_POINTS
-      const x = p.tX[i]
-      const y = p.tY[i]
-      const dx = x - prevX
-      const dy = y - prevY
+      const dx = p.tX[i] - prevX
+      const dy = p.tY[i] - prevY
       const len2 = dx * dx + dy * dy
       // A long hop between stored points is a wrap, not motion.
       if (len2 > MAX_STEP_PX * MAX_STEP_PX * TRAIL_STEP * TRAIL_STEP) break
-      if (len2 > 0) {
-        tailLen += Math.sqrt(len2)
-        // Newest segment brightest, fading towards the end of the tail.
-        const fade = (1 - k / (segments + 1)) * life
-        this.queue(colorBase, fade, prevX, prevY, x, y)
-      }
+      if (len2 === 0) continue
+      const len = Math.sqrt(len2)
+      const take = Math.min(1, (length - drawn) / len)
+      const x = prevX + dx * take
+      const y = prevY + dy * take
+      this.queueTail(colorBase, life, length, drawn, prevX, prevY, x, y)
+      drawn += len * take
       prevX = x
       prevY = y
     }
 
-    // Slow flow (calm air): an honest tail is too short to see, so draw a
-    // dash along the flow instead.
-    if (tailLen < MIN_TAIL_PX) {
-      const stepLen = Math.hypot(p.dx, p.dy)
-      if (stepLen > 0) {
-        const s = MIN_TAIL_PX / stepLen
-        this.queue(colorBase, life, p.x, p.y, p.x - p.dx * s, p.y - p.dy * s)
-      }
+    // Path too short (slow air, just spawned, camera moving): finish the
+    // tail straight back along the flow.
+    const stepLen = Math.hypot(p.dx, p.dy)
+    if (drawn < length && stepLen > 0) {
+      const s = (length - drawn) / stepLen
+      this.queueTail(
+        colorBase,
+        life,
+        length,
+        drawn,
+        prevX,
+        prevY,
+        prevX - p.dx * s,
+        prevY - p.dy * s
+      )
+    }
+  }
+
+  /**
+   * Queue one stretch of a tail, `from` px behind the head, in short pieces
+   * each faded by its distance from the head (TAIL_FADE_POWER).
+   */
+  private queueTail(
+    colorBase: number,
+    life: number,
+    length: number,
+    from: number,
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number
+  ): void {
+    const dx = x1 - x0
+    const dy = y1 - y0
+    const len = Math.hypot(dx, dy)
+    const pieces = Math.max(1, Math.ceil(len / TAIL_PIECE_PX))
+    for (let n = 0; n < pieces; n++) {
+      const mid = from + ((n + 0.5) / pieces) * len
+      const fade = Math.pow(Math.max(0, 1 - mid / length), TAIL_FADE_POWER)
+      this.queue(
+        colorBase,
+        fade * life,
+        x0 + (dx * n) / pieces,
+        y0 + (dy * n) / pieces,
+        x0 + (dx * (n + 1)) / pieces,
+        y0 + (dy * (n + 1)) / pieces
+      )
     }
   }
 
