@@ -81,7 +81,7 @@ const SWELL_COLOR_STOPS: ColorStop[] = [[0, 255, 255, 255, 0.6]]
 const GROUP_SPEED_PER_SECOND = 0.78
 
 // Many short crests across the swell, drifting slowly so it reads as sea
-// rather than air. A 10 s swell (~8 m/s) drifts at ~1.7 px/s at zoom 8 and
+// rather than air. A 10 s swell (~8 m/s) drifts at ~2.1 px/s at zoom 8 and
 // in (slower zoomed out, see particleZoom.ts).
 //
 // Same approach as the wind streaks: crests live long (10–20 s) and fade
@@ -92,7 +92,7 @@ const GROUP_SPEED_PER_SECOND = 0.78
 // than 2×).
 const SWELL_STYLE: ParticleStyle = {
   shape: 'crest',
-  speedScale: 0.02,
+  speedScale: 0.025,
   speedContrast: 1.5,
   pxPerParticle: 1400,
   minLifeFrames: 600,

@@ -15,6 +15,7 @@ import {
 } from '@/components/ui/tooltip'
 import type { MapLayer } from '@/contexts/TopBarContext'
 import { cn } from '@/lib/utils'
+import { useBreakpoint } from '@/hooks/useBreakpoint'
 
 /** The map's forecast layers, in menu order. */
 export const MAP_LAYERS: ReadonlyArray<{
@@ -118,8 +119,9 @@ export function LayersMenu({
 
 /**
  * The layer's icon in the layers bar: opens the same menu as the toolbar's
- * Layers button, to switch layers from the bar. Opens below the bar, or
- * above it where the bar sits at the bottom of the screen.
+ * Layers button, to switch layers from the bar. Opens away from the
+ * screen edge the bar sits on: below it on desktop (top), above it on
+ * mobile (bottom).
  */
 export function LayerSwitcher({
   activeLayer,
@@ -127,6 +129,8 @@ export function LayerSwitcher({
   Icon,
 }: LayersMenuProps & { Icon: LucideIcon }): React.JSX.Element {
   const [open, setOpen] = useState(false)
+  // The bar moves to the top of the map at the same breakpoint.
+  const { isSpotPanelDesktop: barOnTop } = useBreakpoint()
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -143,7 +147,7 @@ export function LayerSwitcher({
         <Icon className="size-4 text-blue-500" />
       </PopoverTrigger>
       <PopoverContent
-        side="bottom"
+        side={barOnTop ? 'bottom' : 'top'}
         align="start"
         sideOffset={8}
         className="w-34 gap-0 p-1"
