@@ -32,7 +32,11 @@ function entryToResult(entry: SpotIndexEntry): SearchResultSpot {
   }
 }
 
-function searchLocalIndex(index: SpotIndex, query: string): SearchResultSpot[] {
+function searchLocalIndex(
+  index: SpotIndex,
+  query: string,
+  accept: (entry: SpotIndexEntry) => boolean = () => true
+): SearchResultSpot[] {
   const trimmed = query.trim()
   if (!trimmed) return []
 
@@ -40,7 +44,7 @@ function searchLocalIndex(index: SpotIndex, query: string): SearchResultSpot[] {
   const spots: SearchResultSpot[] = []
   for (const result of results) {
     const entry = index.byId.get(result.id as number)
-    if (entry) spots.push(entryToResult(entry))
+    if (entry && accept(entry)) spots.push(entryToResult(entry))
     if (spots.length >= MAX_RESULTS) break
   }
   return spots
@@ -201,4 +205,42 @@ export function useFavoriteRows(): SpotSearchRow[] | null {
     }
     return toGeoRows(spots)
   }, [spotIndex, favoriteIds])
+}
+
+/**
+ * Spots with a webcam that aren't in `excludeIds`, for filling a multiview. With
+ * no query it lists them all, the user's favorites first; otherwise the
+ * matches. Null until the index loads.
+ */
+export function useWebcamSpotRows(
+  query: string,
+  excludeIds: number[]
+): { favorites: SpotSearchRow[]; others: SpotSearchRow[] } | null {
+  const spotIndex = useSpotIndex()
+  const { userData } = useUser()
+  const favoriteIds = userData.settings.favorites
+
+  return useMemo(() => {
+    if (!spotIndex) return null
+    const excluded = new Set(excludeIds)
+    const accept = (entry: SpotIndexEntry): boolean =>
+      entry.webcam !== null && !excluded.has(entry.id)
+
+    if (query.trim()) {
+      return {
+        favorites: [],
+        others: toGeoRows(searchLocalIndex(spotIndex, query, accept)),
+      }
+    }
+
+    const favoriteSet = new Set(favoriteIds)
+    const favorites: SearchResultSpot[] = []
+    const others: SearchResultSpot[] = []
+    for (const entry of spotIndex.byId.values()) {
+      if (!accept(entry)) continue
+      const group = favoriteSet.has(entry.id) ? favorites : others
+      group.push(entryToResult(entry))
+    }
+    return { favorites: toGeoRows(favorites), others: toGeoRows(others) }
+  }, [spotIndex, favoriteIds, query, excludeIds])
 }

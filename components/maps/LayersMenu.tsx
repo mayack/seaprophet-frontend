@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react'
 import { Check, Layers, Waves, Wind, type LucideIcon } from 'lucide-react'
+import { BetaBadge } from '@/components/common/BetaBadge'
 import { Button } from '@/components/ui/button'
 import {
   Popover,
@@ -33,7 +34,7 @@ interface LayersMenuProps {
 }
 
 /**
- * The menu's layer list: picking a layer turns it on, picking the one that's
+ * The menu's label and layers: picking a layer turns it on, picking the one that's
  * on turns it off. `onPick` runs after either, to close the menu.
  */
 function LayerOptions({
@@ -43,6 +44,10 @@ function LayerOptions({
 }: LayersMenuProps & { onPick: () => void }): React.JSX.Element {
   return (
     <>
+      <div className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-muted-foreground">
+        Layers
+        <BetaBadge />
+      </div>
       {MAP_LAYERS.map(({ layer, label, Icon }) => {
         const isActive = activeLayer === layer
         return (

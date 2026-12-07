@@ -1,17 +1,22 @@
 import type { UserSettings } from '@/api/sargo/interfaces/user'
 import { CONFIG } from '@/constants/config'
 import { normalizeUserUnits } from '@/constants/units'
+import { normalizeMultiviews } from '@/lib/multiviews'
 
 export type NormalizedUserSettings = Omit<
   UserSettings,
-  'camObserverEnabled' | 'locationTrackingEnabled' | 'mapStyleMode'
+  | 'multiviews'
+  | 'camObserverEnabled'
+  | 'locationTrackingEnabled'
+  | 'mapStyleMode'
 > & {
+  multiviews: NonNullable<UserSettings['multiviews']>
   camObserverEnabled: boolean
   locationTrackingEnabled: boolean
   mapStyleMode: NonNullable<UserSettings['mapStyleMode']>
 }
 
-/** Ensure settings always include a full units object and favorites array. */
+/** Ensure settings always include a full units object, favorites and multiviews. */
 export function normalizeUserSettings(
   settings?: Partial<UserSettings> | null
 ): NormalizedUserSettings {
@@ -19,6 +24,7 @@ export function normalizeUserSettings(
   return {
     ...base,
     favorites: Array.isArray(base.favorites) ? base.favorites : [],
+    multiviews: normalizeMultiviews(base.multiviews),
     units: normalizeUserUnits(base.units),
     // Dev mode toggle; persisted as camObserverEnabled (→ devMode rename planned).
     camObserverEnabled: base.camObserverEnabled !== false,

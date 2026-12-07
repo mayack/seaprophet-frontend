@@ -13,6 +13,7 @@ import type {
   WebcamExtractionResponse,
 } from '@/api/polvo/webcam'
 import type { SpotSummary } from '@/api/sargo/interfaces/spot'
+import type { WebcamConfig } from '@/api/sargo/interfaces/webcam'
 import type { UserUnits } from '@/constants/units'
 import { CONFIG } from '@/constants/config'
 import { unitsToSearchParams } from '@/lib/forecastParams'
@@ -128,7 +129,7 @@ export async function fetchSpotPanel(
 }
 
 export type SpotSummaryResult =
-  | { status: 'loaded'; spot: SpotSummary }
+  | { status: 'loaded'; spot: SpotSummary; webcams: WebcamConfig[] }
   | { status: 'not-found' }
   | { status: 'unauthenticated' }
 

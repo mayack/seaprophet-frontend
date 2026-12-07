@@ -27,6 +27,8 @@ export interface UserSettings {
   // Theme is now optional since it's managed by next-themes
   theme?: 'light' | 'dark' | 'system'
   favorites?: number[] // Array of spot IDs
+  /** Named sets of webcams watched side by side. */
+  multiviews?: Multiview[]
   /** Dev mode on/off. Persisted key; will be renamed to `devMode`. Defaults to true. */
   camObserverEnabled?: boolean
   /**
@@ -46,6 +48,13 @@ export interface UserSettings {
    * ('default') or satellite imagery. Unset means satellite.
    */
   mapStyleMode?: import('@/types/map').MapStyleMode
+}
+
+export interface Multiview {
+  id: string
+  name: string
+  /** Spots whose webcams it shows, in order (see CONFIG.multiviews for limits). */
+  spotIds: number[]
 }
 
 export interface HomeSpot {

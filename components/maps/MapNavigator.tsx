@@ -62,6 +62,7 @@ import {
   MAP_LAYERS,
 } from '@/components/maps/LayersMenu'
 import { UserMenu } from '@/components/common/UserMenu'
+import { MultiviewsMenu } from '@/components/multiviews/MultiviewsMenu'
 import { FavoritesMenu } from '@/components/common/FavoritesMenu'
 import { cn } from '@/lib/utils'
 import { useSpotNavigation } from '@/hooks/useSpotNavigation'
@@ -656,7 +657,12 @@ export function MapNavigator({
             </div>
 
             <div className="absolute top-4 right-4 flex flex-row items-center gap-2">
-              {userData?.username && <FavoritesMenu />}
+              {userData?.username && (
+                <>
+                  <MultiviewsMenu />
+                  <FavoritesMenu />
+                </>
+              )}
               <UserMenu user={userData} />
             </div>
           </TooltipProvider>

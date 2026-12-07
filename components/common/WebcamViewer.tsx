@@ -19,6 +19,7 @@ import {
   isPrefetchable,
   isRecoverable,
   refreshIntervalMs,
+  resolvesInBrowser,
   shouldBypassProxy,
 } from '@/lib/webcamProviders'
 import { cn } from '@/lib/utils'
@@ -30,6 +31,17 @@ const SLOW_LOAD_NOTICE_MS = 2000
 interface WebcamViewerProps {
   configs: WebcamConfig[]
   className?: string
+  /**
+   * One of several viewers playing at once (a multiview). Keeps each one light:
+   * no warming of the spot's other cams, no F hotkey (every tile would
+   * answer it), page resolves that need a browser take turns, and the stream
+   * quality is capped to the tile's size where the provider offers a choice.
+   */
+  tile?: boolean
+  /** Replaces this viewer's own "Continue" so a group can resume together. */
+  onKeepWatching?: () => void
+  /** Bump to resume this viewer if it paused on "Still watching?". */
+  resumeSignal?: number
 }
 
 // ---------------------------------------------------------------------------
@@ -114,6 +126,35 @@ async function resolveStreamUrl(
   }
 }
 
+let browserResolveQueue: Promise<unknown> = Promise.resolve()
+
+/**
+ * resolveStreamUrl for tiles: pages polvo has to open in a browser go one at
+ * a time. polvo doesn't limit these itself, so eight cold tiles would mean
+ * eight Chromium launches at once on a box shared with the forecast pipeline —
+ * and Camaramar rotates its session cookie on use, so parallel runs could
+ * retire the login between them. Cached pages return in ~0.2s, so the queue is
+ * only felt on a cold start. A tile closed while waiting gives up its turn.
+ */
+function resolveTileStreamUrl(
+  config: WebcamConfig,
+  isStale: () => boolean,
+  opts?: { bypassCache?: boolean }
+): ReturnType<typeof resolveStreamUrl> {
+  if (
+    config.url ||
+    !config.website_url ||
+    !resolvesInBrowser(config.website_url)
+  ) {
+    return resolveStreamUrl(config, opts)
+  }
+  const turn = browserResolveQueue.then(() =>
+    isStale() ? { error: 'Cancelled' } : resolveStreamUrl(config, opts)
+  )
+  browserResolveQueue = turn
+  return turn
+}
+
 /**
  * Draw the video's current frame onto the canvas (the frozen preview behind
  * the tap-to-play overlay). Needs a DECODED frame (readyState >=
@@ -166,6 +207,9 @@ function scheduleFrameCapture(
 export function WebcamViewer({
   configs,
   className,
+  tile = false,
+  onKeepWatching,
+  resumeSignal = 0,
 }: WebcamViewerProps): React.JSX.Element {
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -270,7 +314,7 @@ export function WebcamViewer({
    * stream the viewer is actually waiting for.
    */
   const prefetchOtherCams = useCallback(async () => {
-    if (configs.length < 2) return
+    if (tile || configs.length < 2) return
     prefetchAbortRef.current?.abort()
     const controller = new AbortController()
     prefetchAbortRef.current = controller
@@ -301,7 +345,7 @@ export function WebcamViewer({
         prefetchedRef.current.delete(target)
       }
     }
-  }, [configs, config.website_url])
+  }, [tile, configs, config.website_url])
 
   const startAfkTimer = useCallback(() => {
     clearAfkTimer()
@@ -317,6 +361,12 @@ export function WebcamViewer({
     const currentStreamId = ++streamIdRef.current
     const isStale = (): boolean =>
       streamIdRef.current !== currentStreamId || isAfkRef.current
+    const resolve = (opts?: {
+      bypassCache?: boolean
+    }): ReturnType<typeof resolveStreamUrl> =>
+      tile
+        ? resolveTileStreamUrl(config, isStale, opts)
+        : resolveStreamUrl(config, opts)
 
     setIsLoading(true)
     setError(null)
@@ -338,7 +388,7 @@ export function WebcamViewer({
     freshTokenRef.current = null
     recoveredRef.current = false
 
-    const resolved = await resolveStreamUrl(config)
+    const resolved = await resolve()
     if (isStale()) return
     if ('error' in resolved) {
       setError(resolved.error)
@@ -366,7 +416,7 @@ export function WebcamViewer({
       refreshTimer = setInterval(() => {
         if (isStale()) return
         void (async () => {
-          const next = await resolveStreamUrl(config, { bypassCache: true })
+          const next = await resolve({ bypassCache: true })
           if (isStale() || 'error' in next) return
           try {
             freshTokenRef.current = new URL(next.url).searchParams
@@ -436,6 +486,7 @@ export function WebcamViewer({
         // large buffer first — much faster perceived startup for live cams.
         enableWorker: true,
         lowLatencyMode: true,
+        capLevelToPlayerSize: tile,
         backBufferLength: 30,
         maxBufferLength: 18,
         maxMaxBufferLength: 30,
@@ -496,7 +547,7 @@ export function WebcamViewer({
         ) {
           recoveredRef.current = true
           void (async () => {
-            const next = await resolveStreamUrl(config, { bypassCache: true })
+            const next = await resolve({ bypassCache: true })
             if (isStale()) return
             if ('error' in next) {
               fail('Stream unavailable')
@@ -571,7 +622,7 @@ export function WebcamViewer({
       if (refreshTimer) clearInterval(refreshTimer)
       fail('HLS not supported')
     }
-  }, [config, cleanupStream, startAfkTimer, prefetchOtherCams])
+  }, [tile, config, cleanupStream, startAfkTimer, prefetchOtherCams])
 
   const handleRetry = useCallback(() => {
     initStream()
@@ -594,6 +645,14 @@ export function WebcamViewer({
     setIsAfk(false)
     initStream()
   }, [initStream])
+
+  // Another viewer in the group was told to continue. Deferred a frame for the
+  // same reason as the init effect below.
+  useEffect(() => {
+    if (!resumeSignal || !isAfkRef.current) return
+    const raf = requestAnimationFrame(() => handleKeepWatching())
+    return (): void => cancelAnimationFrame(raf)
+  }, [resumeSignal, handleKeepWatching])
 
   const toggleFullscreen = useCallback(() => {
     const video = videoRef.current
@@ -684,6 +743,9 @@ export function WebcamViewer({
     const raf = requestAnimationFrame(() => initStream())
     return (): void => {
       cancelAnimationFrame(raf)
+      // Mark an init still waiting on its URL as stale. Otherwise it carries on
+      // after unmount and plays the stream into a detached <video>.
+      streamIdRef.current += 1
       cleanupStream()
     }
   }, [initStream, cleanupStream])
@@ -717,10 +779,12 @@ export function WebcamViewer({
 
   // Fullscreen hotkey
   useEffect(() => {
-    if (isLoading || error || isAfk) return
+    if (tile || isLoading || error || isAfk) return
 
     const handler = (e: KeyboardEvent): void => {
       if (e.key === 'f' || e.key === 'F') {
+        // A multiview is open on top of this viewer.
+        if (document.querySelector('[data-multiview-panel]')) return
         const tag = (e.target as HTMLElement)?.tagName?.toLowerCase()
         if (tag !== 'input' && tag !== 'textarea') {
           e.preventDefault()
@@ -731,7 +795,7 @@ export function WebcamViewer({
 
     window.addEventListener('keydown', handler)
     return (): void => window.removeEventListener('keydown', handler)
-  }, [isLoading, error, isAfk, toggleFullscreen])
+  }, [tile, isLoading, error, isAfk, toggleFullscreen])
 
   return (
     <div
@@ -806,7 +870,7 @@ export function WebcamViewer({
         <Overlay>
           <p>Still watching?</p>
           <Button
-            onClick={handleKeepWatching}
+            onClick={onKeepWatching ?? handleKeepWatching}
             variant="overlay"
             className="mt-4"
           >
@@ -817,7 +881,12 @@ export function WebcamViewer({
       )}
 
       {configs.length > 1 && !isAfk && (
-        <div className="absolute bottom-4 left-4 flex gap-2 sm:bottom-6 sm:left-6">
+        <div
+          className={cn(
+            'absolute flex gap-2',
+            tile ? 'bottom-2 left-2' : 'bottom-4 left-4 sm:bottom-6 sm:left-6'
+          )}
+        >
           {configs.map((_, i) => (
             <Button
               key={i}
@@ -846,7 +915,13 @@ export function WebcamViewer({
                   onClick={toggleFullscreen}
                   size="icon-sm"
                   variant="overlay"
-                  className="absolute right-4 bottom-4 sm:right-6 sm:bottom-6"
+                  aria-label="Fullscreen"
+                  className={cn(
+                    'absolute',
+                    tile
+                      ? 'right-2 bottom-2'
+                      : 'right-4 bottom-4 sm:right-6 sm:bottom-6'
+                  )}
                 >
                   {isFullscreen ? <Shrink /> : <Expand />}
                 </Button>

@@ -110,6 +110,15 @@ export const CONFIG = {
     afk_timer: 5 * 60 * 1000, // 5 minutes — pause stream after this much inactivity
     proxyTimeoutMs: 30_000, // /api/proxy upstream-fetch deadline
   },
+  // Webcam multiviews. Like favorites they live in user settings, which are also
+  // mirrored into the TOKEN_SARGO_OPTIONS cookie — browsers silently drop a
+  // cookie over 4 KB, so these limits are what keeps it writable. Sargo
+  // validates the same numbers (users-permissions/strapi-server.js).
+  multiviews: {
+    maxMultiviews: 8,
+    maxCams: 8,
+    nameMaxLength: 24,
+  },
   forecast: {
     initialVisibleDays: 2, // <Forecast> reveals N days, infinite-scrolls more
   },

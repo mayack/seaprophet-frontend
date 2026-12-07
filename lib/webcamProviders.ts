@@ -39,8 +39,8 @@ export type PageRule = {
    * a plain HTTP fetch. A cold resolve costs ~4-5s and a Chromium process, so
    * cache these longer. Measured 2026-10-26 against production polvo: browser
    * pages took 3.6-5.3s cold, plain-HTTP pages 0.2-0.3s, any cached URL ~0.2s.
-   * Informational — the viewer's "takes longer to load" notice is timed, not
-   * driven by this flag.
+   * Multiview tiles queue these (see resolvesInBrowser). The viewer's "takes
+   * longer to load" notice is timed, not driven by this flag.
    */
   needsBrowser?: boolean
   /**
@@ -341,6 +341,15 @@ export function cacheTtlFor(
   const requested = entryCache ?? fallback
   const cap = pageRuleFor(websiteUrl)?.cacheTtlSec
   return cap ? Math.min(requested, cap) : requested
+}
+
+/**
+ * Whether polvo opens a browser to resolve this page. Unknown hosts count:
+ * polvo only skips the browser for providers it has a plain-HTTP path for.
+ */
+export function resolvesInBrowser(websiteUrl: string): boolean {
+  const rule = pageRuleFor(websiteUrl)
+  return rule ? (rule.needsBrowser ?? false) : true
 }
 
 /** Whether warming this cam ahead of use is worthwhile rather than wasteful. */

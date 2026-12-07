@@ -4,8 +4,15 @@ import { cookies } from 'next/headers'
 import { revalidatePath } from 'next/cache'
 import { sargoClient } from '../client'
 import { CONFIG } from '@/constants/config'
-import type { UserSettings } from '../interfaces/user'
-import { normalizeUserSettings } from '@/lib/userSettings'
+import type { User, UserSettings } from '../interfaces/user'
+import {
+  normalizeUserSettings,
+  type NormalizedUserSettings,
+} from '@/lib/userSettings'
+import {
+  applyMultiviewMutation,
+  type MultiviewMutation,
+} from '@/lib/multiviews'
 import { readSargoOptions, mergeSargoOptions } from '../cookies'
 import { getStringField } from '@/lib/formData'
 
@@ -222,72 +229,96 @@ async function withUserLock<T>(fn: () => Promise<T>): Promise<T> {
   return runWithUserLock(lockKey, fn)
 }
 
+/**
+ * Read-modify-write one part of the user's settings, under the per-user lock.
+ * `mutate` gets the stored settings and returns the fields to change.
+ */
+async function patchUserSettings(
+  mutate: (settings: NormalizedUserSettings) => Partial<UserSettings>
+): Promise<User & { settings: NormalizedUserSettings }> {
+  return withUserLock(async () => {
+    // Read the cached snapshot inside the lock so a prior concurrent change's
+    // cookie write is visible; fall back to the API if it's missing/corrupt.
+    const cached = await readSargoOptions()
+    let user = cached
+    if (!user?.username) {
+      const apiUser = await sargoClient.getCurrentUser()
+      if (!apiUser) throw new Error('User not found')
+      user = apiUser
+    }
+
+    const settings = normalizeUserSettings(user.settings)
+    const patch = mutate(settings)
+
+    const updatedUser = await sargoClient.updateUserProfile({
+      settings: { ...settings, ...patch },
+    })
+
+    // Treat a thin API response as failure rather than fabricating a user
+    // from local state — callers read success as server agreement.
+    if (!updatedUser || !updatedUser.username) {
+      console.error(
+        'patchUserSettings: API returned incomplete user data',
+        updatedUser
+      )
+      throw new Error('Incomplete user data from server')
+    }
+
+    const finalSettings = normalizeUserSettings({
+      ...(updatedUser.settings || settings),
+      ...patch,
+    })
+    await mergeSargoOptions({
+      id: updatedUser.id,
+      username: updatedUser.username,
+      email: updatedUser.email,
+      settings: finalSettings,
+    })
+    return { ...updatedUser, settings: finalSettings }
+  })
+}
+
 export async function toggleFavorite(spotId: number) {
   try {
-    return await withUserLock(async () => {
-      // Read the cached snapshot inside the lock so a prior concurrent toggle's
-      // cookie write is visible; fall back to the API if it's missing/corrupt.
-      const cached = await readSargoOptions()
-      let user = cached
-      if (!user?.username) {
-        const apiUser = await sargoClient.getCurrentUser()
-        if (!apiUser) throw new Error('User not found')
-        user = apiUser
-      }
-
-      const settings = normalizeUserSettings(user.settings)
-      const currentFavorites = settings.favorites ?? []
-      const isFavorite = currentFavorites.includes(spotId)
-      const uniqueFavorites = Array.from(
+    let isFavorite = false
+    let favorites: number[] = []
+    const user = await patchUserSettings((settings) => {
+      const current = settings.favorites ?? []
+      isFavorite = !current.includes(spotId)
+      favorites = Array.from(
         new Set(
           isFavorite
-            ? currentFavorites.filter((id) => id !== spotId)
-            : [...currentFavorites, spotId]
+            ? [...current, spotId]
+            : current.filter((id) => id !== spotId)
         )
       )
-
-      const updatedUser = await sargoClient.updateUserProfile({
-        settings: { ...settings, favorites: uniqueFavorites },
-      })
-
-      // Treat a thin API response as failure rather than fabricating a user
-      // from local state — callers read `success: true` as server agreement.
-      if (!updatedUser || !updatedUser.username) {
-        console.error(
-          'toggleFavorite: API returned incomplete user data',
-          updatedUser
-        )
-        return {
-          success: false as const,
-          error: 'Incomplete user data from server',
-        }
-      }
-
-      const finalSettings = normalizeUserSettings({
-        ...(updatedUser.settings || settings),
-        favorites: uniqueFavorites,
-      })
-      await mergeSargoOptions({
-        id: updatedUser.id,
-        username: updatedUser.username,
-        email: updatedUser.email,
-        settings: finalSettings,
-      })
-
-      revalidatePath('/')
-      return {
-        success: true as const,
-        isFavorite: !isFavorite,
-        favorites: uniqueFavorites,
-        user: { ...updatedUser, settings: finalSettings },
-      }
+      return { favorites }
     })
+
+    revalidatePath('/')
+    return { success: true as const, isFavorite, favorites, user }
   } catch (error) {
     console.error('Failed to toggle favorite:', error)
     return {
       success: false as const,
       error:
         error instanceof Error ? error.message : 'Failed to toggle favorite',
+    }
+  }
+}
+
+export async function updateMultiviews(mutation: MultiviewMutation) {
+  try {
+    const user = await patchUserSettings((settings) => ({
+      multiviews: applyMultiviewMutation(settings.multiviews, mutation),
+    }))
+    return { success: true as const, settings: user.settings }
+  } catch (error) {
+    console.error('Failed to update multiviews:', error)
+    return {
+      success: false as const,
+      error:
+        error instanceof Error ? error.message : 'Failed to update multiviews',
     }
   }
 }
