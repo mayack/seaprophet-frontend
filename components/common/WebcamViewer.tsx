@@ -28,6 +28,14 @@ const AFK_TIMEOUT_MS = CONFIG.webcam.afk_timer
 /** Loading for longer than this shows "This camera takes longer to load". */
 const SLOW_LOAD_NOTICE_MS = 2000
 
+/**
+ * For a button over the video. With a mouse it stays hidden until the pointer
+ * is over the enclosing `data-webcam` element, or the button has keyboard
+ * focus. Touch screens have no hover, so there it always shows.
+ */
+export const SHOW_ON_WEBCAM_HOVER =
+  'pointer-fine:[&:not([data-webcam]:hover_*,:focus-visible)]:opacity-0'
+
 interface WebcamViewerProps {
   configs: WebcamConfig[]
   className?: string
@@ -799,6 +807,7 @@ export function WebcamViewer({
 
   return (
     <div
+      data-webcam
       data-theme="dark"
       className={cn(
         // Always a full-width 16:9 stage. Feeds with a different aspect
@@ -918,6 +927,7 @@ export function WebcamViewer({
                   aria-label="Fullscreen"
                   className={cn(
                     'absolute',
+                    SHOW_ON_WEBCAM_HOVER,
                     tile
                       ? 'right-2 bottom-2'
                       : 'right-4 bottom-4 sm:right-6 sm:bottom-6'

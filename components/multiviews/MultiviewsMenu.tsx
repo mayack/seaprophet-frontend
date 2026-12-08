@@ -5,6 +5,13 @@ import { LayoutGrid, Plus } from 'lucide-react'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
+  Command,
+  CommandGroup,
+  CommandItem,
+  CommandList,
+  CommandShortcut,
+} from '@/components/ui/command'
+import {
   Empty,
   EmptyDescription,
   EmptyHeader,
@@ -120,30 +127,40 @@ export function MultiviewsMenu(): React.JSX.Element {
               </EmptyHeader>
             </Empty>
           ) : (
-            <>
-              <div className="flex items-center gap-1.5 px-4 pt-4 pb-1.5 text-sm font-semibold">
+            // Focusable, as there's no search field to take the arrow keys. It
+            // comes first, so opening the menu lands here and not in the name
+            // field below. The highlighted row stands in for a focus ring.
+            <Command
+              shouldFilter={false}
+              tabIndex={0}
+              label="Multiviews"
+              className="h-auto p-0 outline-none"
+            >
+              <div
+                role="presentation"
+                className="flex items-center gap-1.5 px-4 pt-4 pb-0.5 text-sm font-semibold"
+              >
                 <LayoutGrid strokeWidth={2} className="size-4" aria-hidden />
                 Multiview
                 <BetaBadge />
               </div>
-              <ul className="max-h-[min(24rem,calc(100dvh-12rem))] overflow-y-auto px-2 pb-2">
-                {multiviews.map((m) => (
-                  <li key={m.id}>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="w-full justify-between px-2 font-normal"
-                      onClick={() => openMultiview(m.id)}
+              <CommandList className="max-h-[min(24rem,calc(100dvh-12rem))] px-1 pb-1">
+                <CommandGroup>
+                  {multiviews.map((m) => (
+                    <CommandItem
+                      key={m.id}
+                      value={m.id}
+                      onSelect={() => openMultiview(m.id)}
                     >
                       <span className="truncate">{m.name}</span>
-                      <span className="text-xs text-muted-foreground tabular-nums">
+                      <CommandShortcut className="tracking-normal tabular-nums">
                         {m.spotIds.length}/{CONFIG.multiviews.maxCams}
-                      </span>
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            </>
+                      </CommandShortcut>
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              </CommandList>
+            </Command>
           )}
           {multiviews.length < CONFIG.multiviews.maxMultiviews && (
             <form

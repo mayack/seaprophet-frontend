@@ -1,7 +1,8 @@
 'use client'
 
 import React, { useState } from 'react'
-import { Plus } from 'lucide-react'
+import { Heart, Plus, Video } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Command,
@@ -10,6 +11,7 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  CommandSeparator,
 } from '@/components/ui/command'
 import {
   Popover,
@@ -21,14 +23,25 @@ import {
   type SpotSearchRow,
   useWebcamSpotRows,
 } from '@/components/spot/SearchSpots/useSpotSearch'
+import { CONFIG } from '@/constants/config'
 import { cn } from '@/lib/utils'
+
+const { maxCams } = CONFIG.multiviews
+
+/**
+ * A titled group: the title reads like the one in FavoritesMenu and sits close
+ * to its own rows, so the first country drops its usual top margin.
+ */
+const TITLED_GROUP =
+  '**:[[cmdk-group-heading]]:pt-3 **:[[cmdk-group-heading]]:pb-3 **:[[cmdk-group-heading]]:text-sm **:[[cmdk-group-heading]]:font-semibold **:[[cmdk-group-heading]]:text-foreground [&_[cmdk-group-items]>:first-child]:mt-0'
 
 interface AddWebcamPopoverProps {
   /** Spots already in the multiview; left out of the list. */
   spotIds: number[]
-  isFull: boolean
   isSaving: boolean
   onAdd: (spotId: number) => void
+  /** The empty state's button: primary, list centered under it, no 0/8 count. */
+  inEmptyState?: boolean
 }
 
 /**
@@ -37,30 +50,73 @@ interface AddWebcamPopoverProps {
  */
 export function AddWebcamPopover({
   spotIds,
-  isFull,
   isSaving,
   onAdd,
+  inEmptyState = false,
 }: AddWebcamPopoverProps): React.JSX.Element {
   const [open, setOpen] = useState(false)
+  const isFull = spotIds.length >= maxCams
   // Close for good once full, or it would reopen when a webcam is removed.
   if (open && isFull) setOpen(false)
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
-        render={<Button variant="outline" size="sm" disabled={isFull} />}
+        render={
+          <Button
+            variant={inEmptyState ? 'default' : 'outline'}
+            size="sm"
+            disabled={isFull}
+            aria-label={`Add webcam, ${spotIds.length} of ${maxCams} added`}
+          />
+        }
       >
         <Plus />
-        Add webcam
+        Add
+        {!inEmptyState && (
+          <Badge
+            variant="secondary"
+            size="sm"
+            className="ml-0.5 text-muted-foreground tabular-nums"
+          >
+            {spotIds.length}/{maxCams}
+          </Badge>
+        )}
       </PopoverTrigger>
       <PopoverContent
         side="bottom"
-        align="end"
+        align={inEmptyState ? 'center' : 'end'}
         className="w-72 max-w-[calc(100vw-2rem)] p-0"
       >
         <WebcamSpotList spotIds={spotIds} isSaving={isSaving} onAdd={onAdd} />
       </PopoverContent>
     </Popover>
+  )
+}
+
+/** The rows mix in country/region headers; count spots only. */
+function countSpots(rows: SpotSearchRow[] = []): number {
+  return rows.filter((row) => row.kind !== 'header').length
+}
+
+function GroupTitle({
+  count,
+  children,
+}: {
+  count: number
+  children: React.ReactNode
+}): React.JSX.Element {
+  return (
+    <span className="flex items-center gap-1.5">
+      {children}
+      <Badge
+        variant="secondary"
+        size="sm"
+        className="text-muted-foreground tabular-nums"
+      >
+        {count}
+      </Badge>
+    </span>
   )
 }
 
@@ -75,6 +131,8 @@ function WebcamSpotList({
 >): React.JSX.Element {
   const [query, setQuery] = useState('')
   const rows = useWebcamSpotRows(query, spotIds)
+  const favoriteCount = countSpots(rows?.favorites)
+  const otherCount = countSpots(rows?.others)
 
   const renderRow = (row: SpotSearchRow): React.JSX.Element =>
     row.kind === 'header' ? (
@@ -98,7 +156,11 @@ function WebcamSpotList({
         key={row.key}
         value={`${row.item.id}-${row.item.name}`}
         disabled={isSaving}
-        onSelect={() => onAdd(row.item.id)}
+        onSelect={() => {
+          onAdd(row.item.id)
+          // Ready for the next search.
+          setQuery('')
+        }}
       >
         {row.item.name}
       </CommandItem>
@@ -117,18 +179,41 @@ function WebcamSpotList({
           <Spinner />
         </div>
       ) : (
-        <CommandList className="max-h-[min(20rem,calc(100dvh-10rem))]">
+        <CommandList
+          className="max-h-[min(20rem,calc(100dvh-10rem))]"
+          // Keep the cursor in the search field when a webcam is clicked.
+          onMouseDown={(event) => event.preventDefault()}
+        >
           <CommandEmpty className="text-muted-foreground">
             No webcams found
           </CommandEmpty>
-          {rows.favorites.length > 0 && (
-            <CommandGroup heading="Favorites">
+          {favoriteCount > 0 && (
+            <CommandGroup
+              className={TITLED_GROUP}
+              heading={
+                <GroupTitle count={favoriteCount}>
+                  <Heart strokeWidth={2} className="size-4" aria-hidden />
+                  Favorites
+                </GroupTitle>
+              }
+            >
               {rows.favorites.map(renderRow)}
             </CommandGroup>
           )}
-          {rows.others.length > 0 && (
+          {favoriteCount > 0 && otherCount > 0 && (
+            <CommandSeparator className="mx-0 mt-2" />
+          )}
+          {otherCount > 0 && (
             <CommandGroup
-              heading={rows.favorites.length > 0 ? 'All webcams' : undefined}
+              className={cn(favoriteCount > 0 && TITLED_GROUP)}
+              heading={
+                favoriteCount > 0 ? (
+                  <GroupTitle count={otherCount}>
+                    <Video strokeWidth={2} className="size-4" aria-hidden />
+                    All webcams
+                  </GroupTitle>
+                ) : undefined
+              }
             >
               {rows.others.map(renderRow)}
             </CommandGroup>

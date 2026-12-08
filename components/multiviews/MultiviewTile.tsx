@@ -7,10 +7,14 @@ import {
   normalizeWebcams,
   type WebcamConfig,
 } from '@/api/sargo/interfaces/webcam'
-import { WebcamViewer } from '@/components/common/WebcamViewer'
+import {
+  SHOW_ON_WEBCAM_HOVER,
+  WebcamViewer,
+} from '@/components/common/WebcamViewer'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { fetchSpotSummary, isAbortError, redirectToSignIn } from '@/lib/appApi'
+import { cn } from '@/lib/utils'
 
 type TileState =
   | { status: 'loading' }
@@ -77,6 +81,7 @@ export function MultiviewTile({
 
   return (
     <div
+      data-webcam
       data-theme="dark"
       className="relative aspect-video min-h-0 min-w-0 overflow-hidden rounded-lg bg-card text-sm text-card-foreground lg:aspect-auto"
     >
@@ -122,7 +127,7 @@ export function MultiviewTile({
         <Button
           variant="overlay"
           size="icon-xs"
-          className="pointer-events-auto"
+          className={cn('pointer-events-auto', SHOW_ON_WEBCAM_HOVER)}
           aria-label={
             spot
               ? `Remove ${spot.name} from multiview`
