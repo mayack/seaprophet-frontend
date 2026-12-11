@@ -35,6 +35,8 @@ interface LayerSource {
     times: string[]
     version: string
     field: ParticleField
+    /** Byte length of each of this build's frames (see loadFrame). */
+    frameBytes: number
   } | null>
   fetchFrame: (index: number, version: string) => Promise<Uint8Array | null>
   /**
@@ -54,6 +56,7 @@ const SOURCES: Record<MapLayer, LayerSource> = {
             times: meta.times,
             version: meta.generatedAt,
             field: createWindField(meta),
+            frameBytes: meta.width * meta.height * 2,
           }
         : null
     },
@@ -70,6 +73,7 @@ const SOURCES: Record<MapLayer, LayerSource> = {
             times: meta.times,
             version: meta.generatedAt,
             field: createSwellField(meta, mask),
+            frameBytes: meta.width * meta.height * meta.bytesPerPoint,
           }
         : null
     },
@@ -80,6 +84,11 @@ const SOURCES: Record<MapLayer, LayerSource> = {
 }
 
 const SCRUB_TRANSITION_MS = 350
+// Decoded frames kept in memory, all layers together, least recently used
+// dropped first. At 0.25° a wind frame is 2 MB and a swell frame 4 MB, so a
+// full playback would otherwise hold ~83 MB per layer. Dropped frames come
+// back from the browser's HTTP cache (their URLs are versioned).
+const FRAME_CACHE_BYTES = 64 * 1024 * 1024
 // Timeline length assumed before a layer's meta arrives (5 days of 3h bands).
 // Only affects the scrubber's initial extent; the real count replaces it.
 const FALLBACK_BAND_COUNT = 40
@@ -114,9 +123,9 @@ function nowFrameIndex(times: string[]): number {
 /**
  * Owns the animated particle overlay for the active layer (wind or swell):
  * switching layers creates a fresh Canvas2D engine (see particleEngine.ts),
- * scrubbing fetches + swaps frames. Frames are memoized per session and
- * layer — they come from public CDN-cacheable endpoints — so scrubbing back
- * and forth is instant after first touch.
+ * scrubbing fetches + swaps frames. Recent frames are memoized (up to
+ * FRAME_CACHE_BYTES) and the rest come from public CDN-cacheable endpoints,
+ * so scrubbing back and forth is quick after first touch.
  */
 export function useMapLayer(
   map: mapboxgl.Map | null,
@@ -140,7 +149,9 @@ export function useMapLayer(
   const engineRef = useRef<ParticleEngine | null>(null)
   // The colour fill under the particles, for layers that have one (swell).
   const fillRef = useRef<FieldFill | null>(null)
+  // Insertion order is recency: a hit moves its frame to the end.
   const framesRef = useRef(new Map<string, Uint8Array>())
+  const frameBytesRef = useRef<Partial<Record<MapLayer, number>>>({})
   // Each layer's field build (meta generatedAt), set when the layer loads:
   // part of every frame's URL and cache key, so a rebuild never mixes in
   // frames of the last one.
@@ -158,10 +169,26 @@ export function useMapLayer(
       const version = versionsRef.current[layer]
       if (version === undefined) return null
       const key = `${layer}:${version}:${index}`
-      const cached = framesRef.current.get(key)
-      if (cached) return cached
+      const frames = framesRef.current
+      const cached = frames.get(key)
+      if (cached) {
+        frames.delete(key)
+        frames.set(key, cached)
+        return cached
+      }
       const frame = await SOURCES[layer].fetchFrame(index, version)
-      if (frame) framesRef.current.set(key, frame)
+      // A frame of another size is from a rebuild on a different grid since
+      // this meta loaded: read with this meta's offsets it would be garbage.
+      // Keep showing the current frame; reloading the layer picks it up.
+      if (!frame || frame.length !== frameBytesRef.current[layer]) return null
+      frames.set(key, frame)
+      let bytes = 0
+      for (const f of frames.values()) bytes += f.length
+      for (const [k, f] of frames) {
+        if (bytes <= FRAME_CACHE_BYTES || k === key) break
+        frames.delete(k)
+        bytes -= f.length
+      }
       return frame
     },
     []
@@ -181,6 +208,7 @@ export function useMapLayer(
       const loaded = await SOURCES[activeLayer].load()
       if (cancelled || !loaded) return
       versionsRef.current[activeLayer] = loaded.version
+      frameBytesRef.current[activeLayer] = loaded.frameBytes
       const times = withinForecast(loaded.times)
       const start = nowFrameIndex(times)
       const frame = await loadFrame(activeLayer, start)
