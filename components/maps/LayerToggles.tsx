@@ -2,7 +2,7 @@
 
 import React from 'react'
 import { Waves, Wind, type LucideIcon } from 'lucide-react'
-import { BetaBadge } from '@/components/common/BetaBadge'
+import { TooltipBetaBadge } from '@/components/common/BetaBadge'
 import { Button } from '@/components/ui/button'
 import {
   Tooltip,
@@ -59,13 +59,9 @@ export function LayerToggles({
             >
               <Icon className={cn(isActive && 'text-blue-500')} />
             </TooltipTrigger>
-            <TooltipContent
-              side="right"
-              sideOffset={12}
-              className="flex items-center gap-1.5"
-            >
+            <TooltipContent side="right" sideOffset={12}>
               {label}
-              <BetaBadge />
+              <TooltipBetaBadge />
             </TooltipContent>
           </Tooltip>
         )

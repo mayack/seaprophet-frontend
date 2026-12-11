@@ -31,7 +31,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { CONFIG } from '@/constants/config'
-import { BetaBadge } from '@/components/common/BetaBadge'
+import { BetaBadge, TooltipBetaBadge } from '@/components/common/BetaBadge'
 import { useMultiviews } from '@/hooks/useMultiviews'
 import { MultiviewPanel } from './MultiviewPanel'
 
@@ -94,6 +94,7 @@ export function MultiviewsMenu(): React.JSX.Element {
           </TooltipTrigger>
           <TooltipContent side="bottom" sideOffset={12}>
             Multiview
+            <TooltipBetaBadge />
           </TooltipContent>
         </Tooltip>
         <PopoverContent
