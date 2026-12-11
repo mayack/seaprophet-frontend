@@ -85,6 +85,8 @@ const SOURCES: Record<MapLayer, LayerSource> = {
 }
 
 const SCRUB_TRANSITION_MS = 350
+// Share of a playback tick the fill spends fading to the next hour.
+const PLAY_FADE_SHARE = 0.8
 // Decoded frames kept in memory, all layers together, least recently used
 // dropped first. At 0.25° a wind frame is 2 MB and a swell frame 4 MB, so a
 // full playback would otherwise hold ~83 MB per layer. Dropped frames come
@@ -246,7 +248,9 @@ export function useMapLayer(
         void loadFrame(layer, next).then((frame) => {
           if (frame && wantedFrameRef.current === next) {
             engineRef.current?.setFrame(frame, playIntervalMs)
-            fillRef.current?.setFrame(frame, playIntervalMs)
+            // A little shorter than the tick: the next hour then starts from
+            // a finished fade rather than cutting one short.
+            fillRef.current?.setFrame(frame, playIntervalMs * PLAY_FADE_SHARE)
           }
         })
         return next

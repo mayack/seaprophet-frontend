@@ -3,6 +3,7 @@ import type { ParticleField } from './particleEngine'
 import { seaPolygons, type TileFeature } from './waterBodies'
 import { BASEMAP_LABEL_LAYERS, copyLabelLayer } from './basemapLabels'
 import {
+  crossFadeOpacities,
   latFromMercatorY,
   mercatorY,
   type Extent,
@@ -35,8 +36,9 @@ export type { FillStop }
  * Mapbox carries the image through pans and zooms; it's re-rendered when the
  * camera settles, and again once the map's tiles for the new view arrive.
  *
- * Two image layers take turns: the new image loads into the hidden one, then
- * the two cross-fade, so neither a new frame nor a re-render ever flashes.
+ * Two canvas-backed layers take turns: the new picture goes into the hidden
+ * one, then the two cross-fade with the cover held constant
+ * (crossFadeOpacities), so neither a new frame nor a re-render flashes.
  */
 
 export interface FieldFillStyle {
@@ -112,6 +114,8 @@ const MAX_MERCATOR_LAT = 85.0511
 const SETTLE_FADE_MS = 250
 // Give up waiting for Mapbox to load an image after this long and swap anyway.
 const LOAD_TIMEOUT_MS = 1500
+// Longest wait for the map to draw a new fill picture before fading it in.
+const RENDER_TIMEOUT_MS = 300
 /** A pixel rectangle; x1 and y1 are exclusive. */
 interface PixelBox {
   x0: number
@@ -188,8 +192,16 @@ export class FieldFill {
   private painted: PaintedAlpha | null = null
   // Which layer is showing, and each layer's current blob URL.
   private front = 0
-  private urls: (string | null)[] = [null, null]
+  // What each layer shows: a copy of `canvas`, kept still while it's seen.
+  private slotCanvases = [
+    document.createElement('canvas'),
+    document.createElement('canvas'),
+  ]
   private added = [false, false]
+  // Slots in the order their layers were added: later ones draw on top.
+  private stack: number[] = []
+  // The cross-fade in progress; finish() jumps it to its end.
+  private fade: { raf: number; finish: () => void } | null = null
   // Renders run one at a time; a request during one runs once it finishes.
   private busy = false
   private dirty = false
@@ -209,7 +221,9 @@ export class FieldFill {
   private styleLoadHandler = (): void => {
     // A style swap (theme change) drops our sources and layers, and brings
     // its own label colours.
+    this.cancelFade()
     this.added = [false, false]
+    this.stack = []
     this.front = 0
     this.savedLabels = null
     this.hideBasemapLabels()
@@ -380,6 +394,7 @@ export class FieldFill {
 
   destroy(): void {
     this.destroyed = true
+    this.cancelFade()
     this.sampler.destroy()
     this.map.off('moveend', this.moveEndHandler)
     this.map.off('style.load', this.styleLoadHandler)
@@ -401,7 +416,6 @@ export class FieldFill {
     } catch {
       // The map itself is being torn down.
     }
-    for (const url of this.urls) if (url) URL.revokeObjectURL(url)
   }
 
   /** Standard-based styles place layers by slot rather than by layer id. */
@@ -680,11 +694,6 @@ export class FieldFill {
     const grid = await this.sampler.sample(frame, ext, this.clips)
     if (this.destroyed) return
     this.paint(grid, ext, zoom)
-    const blob = await new Promise<Blob | null>((resolve) =>
-      this.canvas.toBlob(resolve, 'image/png')
-    )
-    if (!blob || this.destroyed) return
-    const url = URL.createObjectURL(blob)
     const north = latFromMercatorY(ext.yNorth)
     const south = latFromMercatorY(ext.ySouth)
     const coordinates: [
@@ -699,20 +708,32 @@ export class FieldFill {
       [ext.west, south],
     ]
 
-    const slot = this.added[this.front] ? 1 - this.front : this.front
-    const id = LAYER_IDS[slot]
-    const loaded = this.sourceLoaded(id)
     // A style still loading (a theme swap mid-render) refuses sources and
     // layers; style.load renders again once it's ready.
-    if (!this.style_()) {
-      URL.revokeObjectURL(url)
-      return
-    }
-    const source = this.map.getSource(id) as mapboxgl.ImageSource | undefined
+    if (!this.style_()) return
+    const slot = this.added[this.front] ? 1 - this.front : this.front
+    const id = LAYER_IDS[slot]
+    // That layer may still be fading out of the last change: end the fade
+    // so it's hidden before its picture changes.
+    this.fade?.finish()
+    const shown = this.slotCanvases[slot]
+    // Resizing clears it.
+    const ctx = this.sizedContext(shown, this.canvas.width, this.canvas.height)
+    if (!ctx) return
+    ctx.drawImage(this.canvas, 0, 0)
+
+    const source = this.map.getSource(id) as mapboxgl.CanvasSource | undefined
     if (source && this.added[slot]) {
-      source.updateImage({ url, coordinates })
+      source.setCoordinates(coordinates)
+      // A still canvas source re-reads its canvas only while playing.
+      source.play()
     } else {
-      this.map.addSource(id, { type: 'image', url, coordinates })
+      this.map.addSource(id, {
+        type: 'canvas',
+        canvas: shown,
+        coordinates,
+        animate: false,
+      })
       this.map.addLayer(
         {
           id,
@@ -731,6 +752,7 @@ export class FieldFill {
         this.usesSlots() ? undefined : this.firstSymbolLayer()
       )
       this.added[slot] = true
+      this.stack = [...this.stack.filter((s) => s !== slot), slot]
       // Keep the coastline over the fill.
       if (this.map.getLayer(COAST_LAYER)) {
         this.map.moveLayer(
@@ -739,44 +761,104 @@ export class FieldFill {
         )
       }
     }
-    await loaded
-    if (this.destroyed) {
-      URL.revokeObjectURL(url)
-      return
-    }
-    const old = this.urls[slot]
-    this.urls[slot] = url
-    if (old) URL.revokeObjectURL(old)
+    // Let the map upload the picture before fading it in.
+    await this.rendered(2)
+    ;(this.map.getSource(id) as mapboxgl.CanvasSource | undefined)?.pause()
+    if (this.destroyed) return
 
-    // The style may have been swapped while the image loaded, taking the
-    // layer with it; style.load renders again.
+    // The style may have been swapped meanwhile, taking the layer with it;
+    // style.load renders again.
     if (!this.style_() || !this.map.getLayer(id)) return
 
-    // Cross-fade: the new image in, the other out.
-    const transition = { duration: fadeMs, delay: 0 }
-    const other = LAYER_IDS[1 - slot]
-    this.map.setPaintProperty(id, 'raster-opacity-transition', transition)
-    this.map.setPaintProperty(id, 'raster-opacity', this.style.opacity)
-    if (slot !== this.front && this.map.getLayer(other)) {
-      this.map.setPaintProperty(other, 'raster-opacity-transition', transition)
-      this.map.setPaintProperty(other, 'raster-opacity', 0)
-    }
+    this.crossFade(slot, fadeMs)
     this.front = slot
   }
 
-  /** Resolves once Mapbox has loaded source `id`'s image (or after a timeout). */
-  private sourceLoaded(id: string): Promise<void> {
+  /**
+   * Fade layer `slot` in over `ms`, and the one it replaces out, keeping the
+   * fill's cover constant throughout (crossFadeOpacities). Driven per frame:
+   * Mapbox's own opacity transitions are linear in each layer, which is the
+   * mid-fade dip this avoids.
+   */
+  private crossFade(slot: number, ms: number): void {
+    this.fade?.finish()
+    const id = LAYER_IDS[slot]
+    const otherSlot = 1 - slot
+    const other =
+      slot !== this.front && this.map.getLayer(LAYER_IDS[otherSlot])
+        ? LAYER_IDS[otherSlot]
+        : null
+    const onTop = this.stack.indexOf(slot) > this.stack.indexOf(otherSlot)
+    const opacity = this.style.opacity
+    const instant = { duration: 0, delay: 0 }
+    for (const layer of other ? [id, other] : [id]) {
+      this.map.setPaintProperty(layer, 'raster-opacity-transition', instant)
+    }
+    const apply = (t: number): boolean => {
+      if (this.destroyed || !this.style_() || !this.map.getLayer(id)) {
+        return false
+      }
+      if (other && this.map.getLayer(other)) {
+        const o = crossFadeOpacities(t, opacity, onTop)
+        this.map.setPaintProperty(id, 'raster-opacity', o.incoming)
+        this.map.setPaintProperty(other, 'raster-opacity', o.outgoing)
+      } else {
+        this.map.setPaintProperty(id, 'raster-opacity', t * opacity)
+      }
+      return true
+    }
+    if (ms <= 0) {
+      apply(1)
+      return
+    }
+    const start = performance.now()
+    const fade = {
+      raf: 0,
+      finish: (): void => {
+        cancelAnimationFrame(fade.raf)
+        if (this.fade === fade) this.fade = null
+        apply(1)
+      },
+    }
+    const step = (): void => {
+      const t = (performance.now() - start) / ms
+      if (t >= 1) {
+        fade.finish()
+        return
+      }
+      if (!apply(t)) {
+        this.cancelFade()
+        return
+      }
+      fade.raf = requestAnimationFrame(step)
+    }
+    this.fade = fade
+    apply(0)
+    fade.raf = requestAnimationFrame(step)
+  }
+
+  /** Stop the fade where it is (its layers are going away). */
+  private cancelFade(): void {
+    if (this.fade) cancelAnimationFrame(this.fade.raf)
+    this.fade = null
+  }
+
+  /** Resolves after the map has drawn `frames` more frames (or a timeout). */
+  private rendered(frames: number): Promise<void> {
     return new Promise((resolve) => {
+      let left = frames
       const done = (): void => {
         clearTimeout(timer)
-        this.map.off('sourcedata', onData)
+        this.map.off('render', onRender)
         resolve()
       }
-      const onData = (e: mapboxgl.MapSourceDataEvent): void => {
-        if (e.sourceId === id && e.isSourceLoaded) done()
+      const onRender = (): void => {
+        if (--left <= 0) done()
       }
-      const timer = setTimeout(done, LOAD_TIMEOUT_MS)
-      this.map.on('sourcedata', onData)
+      // A hidden tab draws nothing; don't wait on it.
+      const timer = setTimeout(done, RENDER_TIMEOUT_MS)
+      this.map.on('render', onRender)
+      this.map.triggerRepaint()
     })
   }
 

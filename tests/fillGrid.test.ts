@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  crossFadeOpacities,
   LUT_SIZE,
   buildLut,
   gridSize,
@@ -151,5 +152,42 @@ describe('FillSampler', () => {
       100, 200, 250,
     ])
     sampler.destroy()
+  })
+})
+
+describe('crossFadeOpacities', () => {
+  // Cover of two stacked layers, and the incoming frame's share of the colour.
+  const blend = (t: number, opacity: number, onTop: boolean) => {
+    const o = crossFadeOpacities(t, opacity, onTop)
+    const [top, bottom] = onTop
+      ? [o.incoming, o.outgoing]
+      : [o.outgoing, o.incoming]
+    const cover = 1 - (1 - top) * (1 - bottom)
+    const incomingShare = onTop ? top : bottom * (1 - top)
+    return { cover, incomingShare, o }
+  }
+
+  for (const opacity of [1, 0.85, 0.5]) {
+    for (const onTop of [true, false]) {
+      it(`keeps the cover at ${opacity} with the new frame ${onTop ? 'above' : 'below'}`, () => {
+        for (let t = 0; t <= 1.0001; t += 0.05) {
+          const { cover, incomingShare } = blend(t, opacity, onTop)
+          expect(cover).toBeCloseTo(opacity, 6)
+          // The colour moves from one frame to the other in step with t.
+          expect(incomingShare).toBeCloseTo(t * opacity, 6)
+        }
+      })
+    }
+  }
+
+  it('ends with only the new frame showing', () => {
+    for (const onTop of [true, false]) {
+      expect(crossFadeOpacities(1, 1, onTop)).toEqual({
+        incoming: 1,
+        outgoing: 0,
+      })
+      expect(crossFadeOpacities(1, 0.7, onTop).outgoing).toBe(0)
+      expect(crossFadeOpacities(1, 0.7, onTop).incoming).toBeCloseTo(0.7, 9)
+    }
   })
 })

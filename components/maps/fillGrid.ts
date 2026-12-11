@@ -136,3 +136,33 @@ export function sampleFillGrid(
   }
   return { w, h, rgba, maskSea }
 }
+
+/**
+ * Raster opacities for two stacked layers part-way (`t`, 0..1) through a
+ * cross-fade from `outgoing` to `incoming`, both shown at `opacity` alone.
+ * Fading one in while the other fades out lets the map through mid-way
+ * (two layers at 50% cover 75%); instead the top layer takes its share,
+ * t·opacity, and the bottom one makes the cover up to `opacity` throughout,
+ * so the colour moves from one frame to the next without a dip.
+ */
+export function crossFadeOpacities(
+  t: number,
+  opacity: number,
+  incomingOnTop: boolean
+): { incoming: number; outgoing: number } {
+  const s = Math.max(0, Math.min(1, t))
+  const topShare = incomingOnTop ? s : 1 - s
+  const top = topShare * opacity
+  // Under a fully opaque top layer the bottom one can't be seen: keep it
+  // where it is about to be (shown if it's taking over, else hidden).
+  const rest = 1 - top
+  const bottom =
+    rest < 1e-6
+      ? topShare < 1
+        ? 1
+        : 0
+      : Math.min(1, ((1 - topShare) * opacity) / rest)
+  return incomingOnTop
+    ? { incoming: top, outgoing: bottom }
+    : { incoming: bottom, outgoing: top }
+}
