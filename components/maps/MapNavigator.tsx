@@ -209,6 +209,15 @@ export function MapNavigator({
   // map — the spot cards, or the spot sheet while a spot is open. (Tablets:
   // the legend does, with the bar at the top.)
   const [carouselHeight, setCarouselHeight] = useState(0)
+  // From sm up the bar fills the gap between the search button and the
+  // top-right buttons, which vary with sign-in: measure them.
+  const [topRightPx, setTopRightPx] = useState(0)
+  const topRightRef = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return
+    const observer = new ResizeObserver(() => setTopRightPx(el.offsetWidth))
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
   // Until the sheet reports its height (just after a spot opens, or as it
   // closes), stay on the cards' height rather than dropping to 0 — so the bar
   // moves once, from the cards to the sheet, instead of dipping in between.
@@ -466,17 +475,19 @@ export function MapNavigator({
             {
               height: LAYOUT.topBarPx,
               '--layers-bar-bottom': `${layersBarBottomPx}px`,
+              '--layers-bar-left': `${LAYOUT.edgePx + LAYOUT.controlPx + LAYOUT.topBarGapPx}px`,
+              '--layers-bar-right': `${LAYOUT.edgePx + topRightPx + LAYOUT.topBarGapPx}px`,
             } as React.CSSProperties
           }
           className={cn(
             'absolute z-10 flex-row items-center gap-2 overflow-visible rounded-full px-1 py-0 shadow-sm transition-[opacity,translate,bottom] duration-200 ease-out motion-reduce:transition-none',
             // Phones: full width, just above the spot cards / sheet.
             'inset-x-4 bottom-(--layers-bar-bottom)',
-            // sm and up: centred at the search button's level, between the
-            // toolbar and the top-right buttons (152 px with their margin;
-            // 20rem keeps 8 px clear of them on each side), so nothing has
+            // sm and up: at the search button's level, in the gap between it
+            // and the top-right buttons (a gap clear of each), centred in
+            // that gap once it's wider than the bar's max width; nothing has
             // to move for it.
-            'sm:top-4 sm:right-auto sm:bottom-auto sm:left-1/2 sm:w-[min(36rem,calc(100%-20rem))] sm:-translate-x-1/2',
+            'sm:top-4 sm:right-(--layers-bar-right) sm:bottom-auto sm:left-(--layers-bar-left) sm:mx-auto sm:max-w-3xl',
             !showLayersBar &&
               'pointer-events-none translate-y-2 opacity-0 sm:-translate-y-2'
           )}
@@ -687,7 +698,10 @@ export function MapNavigator({
               </div>
             </div>
 
-            <div className="absolute top-4 right-4 flex flex-row items-center gap-2">
+            <div
+              ref={topRightRef}
+              className="absolute top-4 right-4 flex flex-row items-center gap-2"
+            >
               {userData?.username && (
                 <>
                   <MultiviewsMenu />

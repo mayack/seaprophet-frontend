@@ -1,9 +1,14 @@
 /**
- * App-shell layout constants. The layers bar floats over the map: centred at
- * the top on desktop, level with the search button and avatar; on mobile it
- * sits a gap above the spot cards or sheet at the bottom.
+ * App-shell layout constants. The layers bar floats over the map: from sm up
+ * at the top, in the gap between the search button and the top-right
+ * buttons; on phones it sits a gap above the spot cards or sheet at the
+ * bottom.
  */
 export const LAYOUT = {
+  /** The map's corner controls' inset from its edges (px; top-4 / left-4). */
+  edgePx: 16,
+  /** Size of a round map control, such as the search button (px; size-10). */
+  controlPx: 40,
   /** Height of the floating layers bar (px). */
   topBarPx: 40,
   /** Gap between the bar and what it sits next to (px). */
