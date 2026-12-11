@@ -102,6 +102,20 @@ function parseGeolocationError(
   return 'unavailable'
 }
 
+// The site's geolocation permission as the Permissions API reports it. Any
+// failure (no API, query rejected) counts as not granted, so a denial is taken
+// at face value.
+async function isGeolocationPermissionGranted(): Promise<boolean> {
+  try {
+    const status = await navigator.permissions?.query({
+      name: 'geolocation' as PermissionName,
+    })
+    return status?.state === 'granted'
+  } catch {
+    return false
+  }
+}
+
 export function UserProvider({
   initialUserData,
   children,
@@ -184,8 +198,24 @@ export function UserProvider({
                 resolve(pos)
               },
               (err) => {
-                clearTimeout(timeoutId)
-                reject(err)
+                // Some browsers (seen in Chrome on macOS) report
+                // PERMISSION_DENIED for a request and then deliver the position
+                // for it anyway, while the site permission reads `granted`.
+                // Taking that first error as a real denial locks the locate
+                // button and stops polling. So when the site permission is
+                // granted, keep waiting: a late fix resolves the promise, and if
+                // none comes the timer above rejects it as a timeout, which
+                // retries rather than locking.
+                if (err.code !== err.PERMISSION_DENIED) {
+                  clearTimeout(timeoutId)
+                  reject(err)
+                  return
+                }
+                void isGeolocationPermissionGranted().then((granted) => {
+                  if (granted) return
+                  clearTimeout(timeoutId)
+                  reject(err)
+                })
               },
               {
                 enableHighAccuracy: false,
