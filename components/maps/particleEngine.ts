@@ -510,8 +510,12 @@ export class ParticleEngine {
     this.map.off('move', this.moveHandler)
     this.map.off('moveend', this.moveEndHandler)
     this.map.off('style.load', this.addLayer)
-    if (this.map.getLayer(PARTICLES_LAYER_ID)) {
-      this.map.removeLayer(PARTICLES_LAYER_ID)
+    try {
+      if (this.map.getLayer(PARTICLES_LAYER_ID)) {
+        this.map.removeLayer(PARTICLES_LAYER_ID)
+      }
+    } catch {
+      // The map was removed first (its owner unmounting), taking the layer.
     }
   }
 

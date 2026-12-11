@@ -235,3 +235,18 @@ describe('ParticleEngine', () => {
       expect(Math.abs(y1 - y0)).toBeLessThanOrEqual(Math.abs(x1 - x0) + 0.01)
   })
 })
+
+describe('ParticleEngine.destroy', () => {
+  it('copes with a map that was removed first', async () => {
+    const { ParticleEngine } = await import('@/components/maps/particleEngine')
+    const map = fakeMap([0, 0], 8)
+    const engine = new ParticleEngine(map as never)
+    // What mapbox-gl does once map.remove() has dropped its style.
+    map.getLayer = () => {
+      throw new TypeError(
+        "Cannot read properties of undefined (reading 'getOwnLayer')"
+      )
+    }
+    expect(() => engine.destroy()).not.toThrow()
+  })
+})
