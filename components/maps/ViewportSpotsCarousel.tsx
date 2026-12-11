@@ -20,7 +20,7 @@ interface ViewportSpotsCarouselProps {
   onHeightChange?: (px: number) => void
   /**
    * Shown at the left end of the arrows' row, level with them (the active
-   * map layer's legend on desktop).
+   * map layer's legend, from sm up).
    */
   leading?: React.ReactNode
 }
@@ -109,9 +109,11 @@ export function ViewportSpotsCarousel({
       {(showControls || leading) && (
         <div className="hidden items-center justify-between gap-4 px-4 sm:flex">
           {leading ?? <span />}
+          {/* ml-auto: at the right even when `leading` hides itself at
+              this width and the row has no left item. */}
           <div
             className={cn(
-              'flex rounded-md shadow-sm ring-1 ring-foreground/10',
+              'ml-auto flex rounded-md shadow-sm ring-1 ring-foreground/10',
               !showControls && 'invisible'
             )}
           >

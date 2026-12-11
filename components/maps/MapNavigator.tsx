@@ -263,8 +263,8 @@ export function MapNavigator({
     updateSpotLayers,
   })
 
-  // Desktop: the legend rides in the spot cards' arrow row while the cards
-  // show; otherwise it stands alone at the bottom left.
+  // From sm up: the legend rides in the spot cards' arrow row while the
+  // cards show; otherwise it stands alone (see the LayerLegend below).
   const legendInCarousel =
     activeLayer !== null && !isSpotOpen && visibleSpots.length > 0
 
@@ -519,9 +519,9 @@ export function MapNavigator({
 
         {/* The active layer's colour scale: above the layers bar on phones,
             clear of the timeline tooltip that overhangs the bar's top there.
-            On desktop it sits in the spot cards' arrow row, level with the
-            arrows (see legendInCarousel), or at the bottom left while the
-            cards are away. */}
+            Wherever the spot cards show their arrow row (sm and up) it sits
+            in that row, level with the arrows (see legendInCarousel); on
+            desktop, at the bottom left while the cards are away. */}
         {activeLayer && !isEditing && (
           <LayerLegend
             layer={activeLayer}
@@ -532,7 +532,7 @@ export function MapNavigator({
             }
             className={cn(
               'pointer-events-none absolute bottom-(--legend-bottom) left-4 z-10 lg:bottom-4',
-              legendInCarousel && 'lg:hidden'
+              legendInCarousel && 'sm:hidden'
             )}
           />
         )}
@@ -704,7 +704,7 @@ export function MapNavigator({
               legendInCarousel && activeLayer ? (
                 <LayerLegend
                   layer={activeLayer}
-                  className="pointer-events-none hidden lg:flex"
+                  className="pointer-events-none hidden sm:flex"
                 />
               ) : undefined
             }
