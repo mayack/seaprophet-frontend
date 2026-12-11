@@ -1,4 +1,5 @@
 import type mapboxgl from 'mapbox-gl'
+import type { SwellFieldMeta, WindFieldMeta } from './fieldContract'
 import type { FieldFillStyle } from './fieldFill'
 import {
   CanvasOverlayLayer,
@@ -262,7 +263,14 @@ export interface ParticleField {
   style?: ParticleStyle
   /** A colour fill under the particles, keyed by value (see fieldFill.ts). */
   fill?: FieldFillStyle
+  /** How to rebuild this field elsewhere (the fill's worker). */
+  spec?: FieldSpec
 }
+
+/** What a field is built from, so a worker can build the same one. */
+export type FieldSpec =
+  | { kind: 'swell'; meta: SwellFieldMeta; masked: boolean }
+  | { kind: 'wind'; meta: WindFieldMeta }
 
 /** strokeStyle per (colour, alpha level). */
 function bucketStyles(stops: ColorStop[]): string[] {

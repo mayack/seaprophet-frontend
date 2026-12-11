@@ -1,6 +1,17 @@
 import type mapboxgl from 'mapbox-gl'
 import type { ParticleField } from './particleEngine'
 import { seaPolygons, type TileFeature } from './waterBodies'
+import { BASEMAP_LABEL_LAYERS, copyLabelLayer } from './basemapLabels'
+import {
+  latFromMercatorY,
+  mercatorY,
+  type Extent,
+  type FillGrid,
+  type FillStop,
+} from './fillGrid'
+import { FillSampler } from './fillSampler'
+
+export type { FillStop }
 
 /**
  * A colour fill under a layer's particles, painted inside the map (below
@@ -18,23 +29,15 @@ import { seaPolygons, type TileFeature } from './waterBodies'
  * estuaries joined to the sea stay. The
  * coarse land mask stands in where the water tiles aren't loaded (the
  * margin outside the view, the moment before they arrive). Colour is worked
- * out on a coarse grid (about as fine as the 0.25° data; see MAX_PIXELS); the
- * mask is drawn at about screen resolution, anti-aliased, so the coastline
- * stays crisp.
+ * out on a coarse grid (about as fine as the 0.25° data), in a worker
+ * (fillGrid.ts, fillSampler.ts); the mask is drawn at about screen
+ * resolution, anti-aliased, so the coastline stays crisp.
  * Mapbox carries the image through pans and zooms; it's re-rendered when the
  * camera settles, and again once the map's tiles for the new view arrive.
  *
  * Two image layers take turns: the new image loads into the hidden one, then
  * the two cross-fade, so neither a new frame nor a re-render ever flashes.
  */
-
-/**
- * Fill ramp entry: [value, r, g, b] or [value, r, g, b, alpha] (alpha 0..1,
- * default 1). Colour and alpha blend smoothly between stops.
- */
-export type FillStop =
-  | [number, number, number, number]
-  | [number, number, number, number, number]
 
 export interface FieldFillStyle {
   colorStops: FillStop[]
@@ -86,7 +89,6 @@ const WATER_SOURCE_LAYER = 'water'
 // The coastline traced over the fill (FieldFillStyle.coastline).
 const COAST_LAYER = 'field-fill-coast'
 // Our own place names (FieldFillStyle.placeLabels), over the fill.
-const LABEL_SOURCE_LAYER = 'place_label'
 const LABEL_LAYERS = [
   'field-fill-label-country',
   'field-fill-label-major',
@@ -96,12 +98,6 @@ const LABEL_SLOT = 'top'
 // Mapbox Standard's slot above land and water but below roads and labels,
 // unless the style asks for another (FieldFillStyle.slot).
 const FILL_SLOT = 'bottom'
-// Coarse grid budget: every pixel is a field sample on the main thread
-// (~50 ms here). 500 across reach the 0.25° data's own spacing once the
-// painted area is under ~125° wide (about zoom 3.5); wider, the screen
-// itself is ~0.25° a pixel, so a finer grid wouldn't show.
-const MAX_PIXELS = 250_000
-const MAX_SIDE = 1024
 // The image Mapbox shows: about one pixel per CSS px, for a crisp coast.
 // Only the coastline is drawn at this size; colour is scaled up from the
 // coarse grid.
@@ -116,49 +112,6 @@ const MAX_MERCATOR_LAT = 85.0511
 const SETTLE_FADE_MS = 250
 // Give up waiting for Mapbox to load an image after this long and swap anyway.
 const LOAD_TIMEOUT_MS = 1500
-// Colour table entries across the ramp: 256 stepped visibly at the low end,
-// where the wind ramp changes colour fastest.
-const LUT_SIZE = 4096
-
-interface Extent {
-  west: number
-  east: number
-  /** Normalised Web Mercator y (0 = north edge, 1 = south edge). */
-  yNorth: number
-  ySouth: number
-}
-
-function mercatorY(lat: number): number {
-  const rad = (lat * Math.PI) / 180
-  return (1 - Math.log(Math.tan(Math.PI / 4 + rad / 2)) / Math.PI) / 2
-}
-
-function latFromMercatorY(y: number): number {
-  return (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180) / Math.PI
-}
-
-/**
- * RGBA lookup, LUT_SIZE entries spanning 0..the last stop's value, unrounded
- * so the paint can dither (see paint).
- */
-function buildLut(stops: FillStop[]): Float32Array {
-  const lut = new Float32Array(LUT_SIZE * 4)
-  const max = stops[stops.length - 1][0]
-  for (let i = 0; i < LUT_SIZE; i++) {
-    const value = (i / (LUT_SIZE - 1)) * max
-    let k = 0
-    while (k < stops.length - 2 && value > stops[k + 1][0]) k++
-    const [v0, r0, g0, b0, a0 = 1] = stops[k]
-    const [v1, r1, g1, b1, a1 = 1] = stops[k + 1]
-    const t = Math.max(0, Math.min(1, (value - v0) / (v1 - v0)))
-    lut[i * 4] = r0 + (r1 - r0) * t
-    lut[i * 4 + 1] = g0 + (g1 - g0) * t
-    lut[i * 4 + 2] = b0 + (b1 - b0) * t
-    lut[i * 4 + 3] = 255 * (a0 + (a1 - a0) * t)
-  }
-  return lut
-}
-
 /** A pixel rectangle; x1 and y1 are exclusive. */
 interface PixelBox {
   x0: number
@@ -229,8 +182,7 @@ export class FieldFill {
   private map: mapboxgl.Map
   private field: ParticleField
   private style: FieldFillStyle
-  private lut: Float32Array
-  private lutScale: number
+  private sampler: FillSampler
   private canvas = document.createElement('canvas')
   private frame: Uint8Array | null = null
   private painted: PaintedAlpha | null = null
@@ -278,9 +230,7 @@ export class FieldFill {
     this.map = map
     this.field = field
     this.style = style
-    this.lut = buildLut(style.colorStops)
-    this.lutScale =
-      (LUT_SIZE - 1) / style.colorStops[style.colorStops.length - 1][0]
+    this.sampler = new FillSampler(field, style.colorStops)
     map.on('moveend', this.moveEndHandler)
     map.on('style.load', this.styleLoadHandler)
     map.on('sourcedata', this.sourceDataHandler)
@@ -392,194 +342,45 @@ export class FieldFill {
   }
 
   /**
-   * Our place names: Mapbox Standard's country and settlement label layers
-   * (same data, filters, sizes and order), painted as placeLabels says and
-   * without the settlement dots.
+   * Our place names: Mapbox Standard's country and settlement label layers,
+   * copied from the basemap as it is loaded (basemapLabels.ts), painted as
+   * placeLabels says.
    */
   private addLabelLayers(): void {
     const paint = this.labelPaint()
-    if (!paint || !this.usesSlots()) return
-    const name: mapboxgl.ExpressionSpecification = [
-      'coalesce',
-      ['get', 'name_en'],
-      ['get', 'name'],
-    ]
-    const worldview: mapboxgl.ExpressionSpecification = [
-      'match',
-      ['get', 'worldview'],
-      ['all', 'US'],
-      true,
-      false,
-    ]
-    const font = (weight: string): string[] => [
-      `Inter ${weight}`,
-      `Arial Unicode MS ${weight === 'Regular' ? 'Regular' : 'Bold'}`,
-    ]
-    const layers: mapboxgl.SymbolLayerSpecification[] = [
-      {
-        id: LABEL_LAYERS[0],
-        type: 'symbol',
-        source: WATER_SOURCE,
-        'source-layer': LABEL_SOURCE_LAYER,
-        minzoom: 1,
-        maxzoom: 10,
-        filter: [
-          'all',
-          [
-            'match',
-            ['get', 'class'],
-            ['country', 'disputed_country'],
-            true,
-            false,
-          ],
-          worldview,
-        ],
-        layout: {
-          'text-field': name,
-          'text-font': font('Medium'),
-          'text-size': [
-            'interpolate',
-            ['cubic-bezier', 0.2, 0, 0.7, 1],
-            ['zoom'],
-            1,
-            ['step', ['get', 'symbolrank'], 11, 4, 9, 5, 8],
-            9,
-            ['step', ['get', 'symbolrank'], 22, 4, 19, 5, 17],
-          ],
-          'text-max-width': 6,
-        },
-        paint,
-      },
-      {
-        id: LABEL_LAYERS[1],
-        type: 'symbol',
-        source: WATER_SOURCE,
-        'source-layer': LABEL_SOURCE_LAYER,
-        minzoom: 2,
-        maxzoom: 15,
-        filter: [
-          'all',
-          ['<=', ['get', 'filterrank'], 3],
-          [
-            'match',
-            ['get', 'class'],
-            ['settlement', 'disputed_settlement'],
-            true,
-            false,
-          ],
-          worldview,
-          [
-            'step',
-            ['zoom'],
-            false,
-            2,
-            ['<=', ['get', 'symbolrank'], 6],
-            4,
-            ['<', ['get', 'symbolrank'], 7],
-            6,
-            ['<', ['get', 'symbolrank'], 8],
-            7,
-            ['<', ['get', 'symbolrank'], 10],
-            10,
-            ['<', ['get', 'symbolrank'], 11],
-            11,
-            ['<', ['get', 'symbolrank'], 13],
-            12,
-            ['<', ['get', 'symbolrank'], 15],
-            13,
-            ['>=', ['get', 'symbolrank'], 11],
-            14,
-            ['>=', ['get', 'symbolrank'], 15],
-          ],
-        ],
-        layout: {
-          'text-field': name,
-          'text-font': font('Medium'),
-          'symbol-sort-key': ['get', 'symbolrank'],
-          'text-size': [
-            'interpolate',
-            ['cubic-bezier', 0.2, 0, 0.9, 1],
-            ['zoom'],
-            3,
-            ['step', ['get', 'symbolrank'], 13, 6, 11],
-            6,
-            ['step', ['get', 'symbolrank'], 18, 6, 16, 7, 14],
-            8,
-            ['step', ['get', 'symbolrank'], 20, 9, 16, 10, 14],
-            15,
-            ['step', ['get', 'symbolrank'], 24, 9, 20, 12, 16, 15, 14],
-          ],
-          'text-max-width': 7,
-        },
-        paint,
-      },
-      {
-        id: LABEL_LAYERS[2],
-        type: 'symbol',
-        source: WATER_SOURCE,
-        'source-layer': LABEL_SOURCE_LAYER,
-        minzoom: 2,
-        maxzoom: 13,
-        filter: [
-          'all',
-          ['<=', ['get', 'filterrank'], 3],
-          [
-            'match',
-            ['get', 'class'],
-            ['settlement', 'disputed_settlement'],
-            true,
-            false,
-          ],
-          worldview,
-          [
-            'step',
-            ['zoom'],
-            ['>', ['get', 'symbolrank'], 6],
-            4,
-            ['>=', ['get', 'symbolrank'], 7],
-            6,
-            ['>=', ['get', 'symbolrank'], 8],
-            7,
-            ['>=', ['get', 'symbolrank'], 10],
-            10,
-            ['>=', ['get', 'symbolrank'], 11],
-            11,
-            ['>=', ['get', 'symbolrank'], 13],
-            12,
-            ['>=', ['get', 'symbolrank'], 15],
-          ],
-        ],
-        layout: {
-          'text-field': name,
-          'text-font': font('Regular'),
-          'symbol-sort-key': ['get', 'symbolrank'],
-          'text-size': [
-            'interpolate',
-            ['cubic-bezier', 0.2, 0, 0.9, 1],
-            ['zoom'],
-            3,
-            ['step', ['get', 'symbolrank'], 11, 9, 10],
-            6,
-            ['step', ['get', 'symbolrank'], 14, 9, 12, 12, 10],
-            8,
-            ['step', ['get', 'symbolrank'], 16, 9, 14, 12, 12, 15, 10],
-            13,
-            ['step', ['get', 'symbolrank'], 22, 9, 20, 12, 16, 15, 14],
-          ],
-          'text-max-width': 7,
-        },
-        paint,
-      },
-    ]
-    for (const layer of layers) {
-      if (!this.map.getLayer(layer.id)) {
-        this.map.addLayer({ ...layer, slot: LABEL_SLOT })
+    const importId = this.basemapImport()
+    if (!paint || !importId || !this.usesSlots()) return
+    const basemap = this.style_()?.imports?.find((i) => i.id === importId)?.data
+    if (!basemap) return
+    const schema = basemap.schema ?? {}
+    // The basemap's current setting, else its default.
+    const lookup = (key: string): unknown => {
+      try {
+        const value = this.map.getConfigProperty(importId, key)
+        if (value !== null && value !== undefined) return value
+      } catch {
+        // Fall through to the default.
       }
+      return schema[key]?.default ?? null
     }
+    BASEMAP_LABEL_LAYERS.forEach((from, i) => {
+      const id = LABEL_LAYERS[i]
+      if (this.map.getLayer(id)) return
+      const layer = copyLabelLayer(
+        basemap,
+        from,
+        id,
+        WATER_SOURCE,
+        paint,
+        lookup
+      )
+      if (layer) this.map.addLayer({ ...layer, slot: LABEL_SLOT })
+    })
   }
 
   destroy(): void {
     this.destroyed = true
+    this.sampler.destroy()
     this.map.off('moveend', this.moveEndHandler)
     this.map.off('style.load', this.styleLoadHandler)
     this.map.off('sourcedata', this.sourceDataHandler)
@@ -754,49 +555,16 @@ export class FieldFill {
   }
 
   /**
-   * Paint the current frame over `ext`, as seen at `zoom`, into the canvas.
+   * Paint `grid` (the coarse grid for `ext`, from the sampler) into the
+   * canvas, as seen at `zoom`.
    */
-  private paint(frame: Uint8Array, ext: Extent, zoom: number): void {
-    const { field, lut, lutScale, clips } = this
-
-    // Coarse grid: the colour, and where the land mask puts the sea (the
-    // stand-in until the map's water shapes are loaded).
-    const aspect = (ext.east - ext.west) / 360 / (ext.ySouth - ext.yNorth)
-    const w = Math.max(
-      1,
-      Math.min(MAX_SIDE, Math.round(Math.sqrt(MAX_PIXELS * aspect)))
+  private paint(grid: FillGrid, ext: Extent, zoom: number): void {
+    const { w, h, maskSea } = grid
+    const colour = new ImageData(
+      grid.rgba as Uint8ClampedArray<ArrayBuffer>,
+      w,
+      h
     )
-    const h = Math.max(1, Math.min(MAX_SIDE, Math.round(MAX_PIXELS / w)))
-    const lonStep = (ext.east - ext.west) / w
-    const yStep = (ext.ySouth - ext.yNorth) / h
-    const colour = new ImageData(w, h)
-    const rgba = colour.data
-    const maskSea = new Uint8Array(w * h)
-    for (let j = 0; j < h; j++) {
-      const lat = latFromMercatorY(ext.yNorth + (j + 0.5) * yStep)
-      for (let i = 0; i < w; i++) {
-        const lon = ext.west + (i + 0.5) * lonStep
-        const k = j * w + i
-        if (clips)
-          maskSea[k] = field.coverage
-            ? field.coverage(lon, lat) >= 0.5
-              ? 1
-              : 0
-            : !field.allows || field.allows(lon, lat)
-              ? 1
-              : 0
-        const s = field.sample(frame, lon, lat)
-        if (!s) continue
-        const l = Math.min(LUT_SIZE - 1, Math.round(s.value * lutScale)) * 4
-        // Dither by up to half a level (the store rounds to the nearest), so
-        // long, gentle gradients don't break into 8-bit bands.
-        const d = Math.random() - 0.5
-        rgba[k * 4] = lut[l] + d
-        rgba[k * 4 + 1] = lut[l + 1] + d
-        rgba[k * 4 + 2] = lut[l + 2] + d
-        rgba[k * 4 + 3] = lut[l + 3]
-      }
-    }
 
     // Unclipped, there's no coastline to keep crisp: the coarse grid is the
     // image, and Mapbox's linear resampling smooths it on screen.
@@ -908,7 +676,10 @@ export class FieldFill {
     const frame = this.frame
     if (!frame || this.destroyed) return
     const ext = this.extent()
-    this.paint(frame, ext, this.map.getZoom())
+    const zoom = this.map.getZoom()
+    const grid = await this.sampler.sample(frame, ext, this.clips)
+    if (this.destroyed) return
+    this.paint(grid, ext, zoom)
     const blob = await new Promise<Blob | null>((resolve) =>
       this.canvas.toBlob(resolve, 'image/png')
     )

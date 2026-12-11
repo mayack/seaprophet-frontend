@@ -206,6 +206,7 @@ export function createSwellField(
     style: SWELL_STYLE,
     fill: SWELL_FILL,
     colorStops: SWELL_COLOR_STOPS,
+    spec: { kind: 'swell', meta, masked: mask !== null },
     minSpeed: 0.1,
     allows: mask ? (lon, lat) => !mask.isLand(lon, lat) : undefined,
     coverage: mask ? (lon, lat) => 1 - mask.landFraction(lon, lat) : undefined,

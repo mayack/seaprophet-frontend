@@ -173,6 +173,7 @@ export function createWindField(meta: WindFieldMeta): ParticleField {
     style: WIND_STYLE,
     fill: WIND_FILL,
     colorStops: WIND_COLOR_STOPS,
+    spec: { kind: 'wind', meta },
     minSpeed: DEAD_AIR_MS,
     sample(frame, lon, lat) {
       // Wrap longitude into grid space; clamp latitude.
