@@ -205,8 +205,8 @@ export function MapNavigator({
   // the spot sheet while a spot is open: where the legend sits, with the
   // layers bar over it on phones (at the top from sm up).
   const [carouselHeight, setCarouselHeight] = useState(0)
-  // From sm up the bar fills the gap between the search button and the
-  // top-right buttons, which vary with sign-in: measure them.
+  // From sm up the bar sits centred at the top, clear of the search button
+  // and the top-right buttons, which vary with sign-in: measure them.
   const [topRightPx, setTopRightPx] = useState(0)
   const topRightRef = useCallback((el: HTMLDivElement | null) => {
     if (!el) return
@@ -476,8 +476,9 @@ export function MapNavigator({
               height: LAYOUT.topBarPx,
               // Phones: over the legend, which sits just above the cards.
               '--layers-bar-bottom': `${layersBarBottomPx + LAYOUT.legendPx + LAYOUT.legendGapPx}px`,
-              '--layers-bar-left': `${LAYOUT.edgePx + LAYOUT.controlPx + LAYOUT.topBarGapPx}px`,
-              '--layers-bar-right': `${LAYOUT.edgePx + topRightPx + LAYOUT.topBarGapPx}px`,
+              // The same inset both sides, so it's centred on the screen: the
+              // room the wider side needs, the top-right buttons as a rule.
+              '--layers-bar-inset': `${LAYOUT.edgePx + Math.max(LAYOUT.controlPx, topRightPx) + LAYOUT.topBarGapPx}px`,
             } as React.CSSProperties
           }
           className={cn(
@@ -485,11 +486,10 @@ export function MapNavigator({
             // Phones: across the width (up to max-w-sm, centred), just above
             // the spot cards / sheet.
             'inset-x-4 bottom-(--layers-bar-bottom) mx-auto max-w-sm',
-            // sm and up: at the search button's level, in the gap between it
-            // and the top-right buttons (a gap clear of each), centred in
-            // that gap once it's wider than the bar's max width; nothing has
+            // sm and up: at the search button's level, centred on the
+            // screen, a gap clear of the buttons on both sides; nothing has
             // to move for it.
-            'sm:top-4 sm:right-(--layers-bar-right) sm:bottom-auto sm:left-(--layers-bar-left)',
+            'sm:inset-x-(--layers-bar-inset) sm:top-4 sm:bottom-auto',
             !showLayersBar &&
               'pointer-events-none translate-y-2 opacity-0 sm:-translate-y-2'
           )}
