@@ -1,8 +1,8 @@
 /**
  * App-shell layout constants. The layers bar floats over the map: from sm up
  * at the top, in the gap between the search button and the top-right
- * buttons; on phones it sits a gap above the spot cards or sheet at the
- * bottom.
+ * buttons; on phones it sits at the bottom, over the legend, which sits a
+ * gap above the spot cards or sheet.
  */
 export const LAYOUT = {
   /** The map's corner controls' inset from its edges (px; top-4 / left-4). */
@@ -13,11 +13,8 @@ export const LAYOUT = {
   topBarPx: 40,
   /** Gap between the bar and what it sits next to (px). */
   topBarGapPx: 12,
-  /**
-   * How far the timeline's time tooltip overhangs the top of the bar on
-   * mobile (px): the thumb's tooltip is 23px tall and its bottom sits 6px
-   * inside the 40px bar (12px thumb centred, 9px gap), so 17px pokes out.
-   * Anything stacked above the bar clears this as well as a gap.
-   */
-  timelineTooltipOverhangPx: 17,
+  /** Height of the layer legend (px; h-5). */
+  legendPx: 20,
+  /** Gap between the legend and the layers bar over it on phones (px). */
+  legendGapPx: 12,
 } as const

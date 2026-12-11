@@ -205,9 +205,9 @@ export function MapNavigator({
   if (activeLayer && activeLayer !== barLayer) setBarLayer(activeLayer)
   const barLayerButton = MAP_LAYERS.find((b) => b.layer === barLayer)
 
-  // Phones: the layers bar sits just above whatever covers the bottom of the
-  // map — the spot cards, or the spot sheet while a spot is open. (Tablets:
-  // the legend does, with the bar at the top.)
+  // Just above whatever covers the bottom of the map — the spot cards, or
+  // the spot sheet while a spot is open: where the legend sits, with the
+  // layers bar over it on phones (at the top from sm up).
   const [carouselHeight, setCarouselHeight] = useState(0)
   // From sm up the bar fills the gap between the search button and the
   // top-right buttons, which vary with sign-in: measure them.
@@ -221,10 +221,14 @@ export function MapNavigator({
   // Until the sheet reports its height (just after a spot opens, or as it
   // closes), stay on the cards' height rather than dropping to 0 — so the bar
   // moves once, from the cards to the sheet, instead of dipping in between.
+  // The cards' strip pads the cards' tops by a gap already (pt-3), so over
+  // the cards that padding is the gap.
   const layersBarBottomPx =
-    (isSpotOpen && mobileBottomInset !== null
-      ? mobileBottomInset
-      : carouselHeight) + LAYOUT.topBarGapPx
+    isSpotOpen && mobileBottomInset !== null
+      ? mobileBottomInset + LAYOUT.topBarGapPx
+      : carouselHeight > 0
+        ? carouselHeight
+        : LAYOUT.topBarGapPx
   // Reference point for spot-card distances: the live GPS fix when we have it,
   // otherwise the home spot — so distances still show with location disabled.
   const distanceOrigin = useMemo(() => {
@@ -474,7 +478,8 @@ export function MapNavigator({
           style={
             {
               height: LAYOUT.topBarPx,
-              '--layers-bar-bottom': `${layersBarBottomPx}px`,
+              // Phones: over the legend, which sits just above the cards.
+              '--layers-bar-bottom': `${layersBarBottomPx + LAYOUT.legendPx + LAYOUT.legendGapPx}px`,
               '--layers-bar-left': `${LAYOUT.edgePx + LAYOUT.controlPx + LAYOUT.topBarGapPx}px`,
               '--layers-bar-right': `${LAYOUT.edgePx + topRightPx + LAYOUT.topBarGapPx}px`,
             } as React.CSSProperties
@@ -531,23 +536,23 @@ export function MapNavigator({
           </Button>
         </Card>
 
-        {/* The active layer's colour scale: above the layers bar on phones,
-            clear of the timeline tooltip that overhangs the bar's top there.
-            From sm up (the bar at the top) it sits in the spot cards' arrow
-            row, level with the arrows (see legendInCarousel); while the
-            cards are away, at the bottom left: above the spot sheet on
-            tablets, in the corner on desktop. */}
+        {/* The active layer's colour scale: on phones centred just above
+            the spot cards or sheet, under the layers bar. From sm up (the bar at the
+            top) it sits in the spot cards' arrow row, level with the arrows
+            (see legendInCarousel); while the cards are away, at the bottom
+            left: above the spot sheet on tablets, in the corner on
+            desktop. */}
         {activeLayer && !isEditing && (
           <LayerLegend
             layer={activeLayer}
             style={
               {
-                '--legend-bottom': `${layersBarBottomPx + LAYOUT.topBarPx + LAYOUT.timelineTooltipOverhangPx + LAYOUT.topBarGapPx / 2}px`,
-                '--legend-bottom-sm': `${layersBarBottomPx}px`,
+                '--legend-bottom': `${layersBarBottomPx}px`,
               } as React.CSSProperties
             }
             className={cn(
-              'pointer-events-none absolute bottom-(--legend-bottom) left-4 z-10 sm:bottom-(--legend-bottom-sm) lg:bottom-4',
+              // Phones: centred under the bar; from sm up, at the left.
+              'pointer-events-none absolute bottom-(--legend-bottom) left-1/2 z-10 -translate-x-1/2 sm:left-4 sm:translate-x-0 lg:bottom-4',
               legendInCarousel && 'sm:hidden'
             )}
           />
