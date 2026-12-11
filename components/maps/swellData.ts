@@ -17,6 +17,11 @@ export interface SwellFieldMeta {
   step: number
   /** 4: u, v (unit direction of travel), height, period. */
   bytesPerPoint: number
+  /**
+   * "planar": frames hold all of u, then v, height and period. Absent (an
+   * older polvo): interleaved, one point's four bytes after another.
+   */
+  layout?: 'planar'
   /** Height byte meaning "no data" (land, ice). */
   noData: number
   /** Height bytes 0..254 → 0..heightMax (m). */
@@ -46,7 +51,9 @@ export async function fetchSwellMeta(): Promise<SwellFieldMeta | null> {
 /**
  * One frame of the field build named by `version` (the meta's generatedAt).
  * The version goes in the URL: frames are cached for hours, and a rebuild
- * both changes the data and shifts which time each index holds.
+ * both changes the data and shifts which time each index holds. Asks for the
+ * planar layout, which polvo sends pre-compressed; one that predates it
+ * ignores the ask, and its meta says so (see SwellFieldMeta.layout).
  */
 export async function fetchSwellFrame(
   index: number,
@@ -54,7 +61,7 @@ export async function fetchSwellFrame(
 ): Promise<Uint8Array | null> {
   try {
     const res = await fetch(
-      `${base()}/api/swell/frame/${index}?v=${encodeURIComponent(version)}`
+      `${base()}/api/swell/frame/${index}?v=${encodeURIComponent(version)}&layout=planar`
     )
     if (!res.ok) return null
     return new Uint8Array(await res.arrayBuffer())
@@ -179,7 +186,11 @@ export function createSwellField(
   meta: SwellFieldMeta,
   mask: LandMask | null
 ): ParticleField {
-  const stride = meta.bytesPerPoint
+  // Offset of a point's first byte, and of each channel from it.
+  const planar = meta.layout === 'planar'
+  const points = meta.width * meta.height
+  const stride = planar ? 1 : meta.bytesPerPoint
+  const [cv, ch, cp] = planar ? [points, 2 * points, 3 * points] : [1, 2, 3]
   const unit = (b: number): number => (b / 254) * 2 - 1
 
   return {
@@ -212,12 +223,12 @@ export function createSwellField(
       const add = (col: number, row: number, w: number): void => {
         if (w <= 0) return
         const p = (row * meta.width + col) * stride
-        if (frame[p + 2] === meta.noData) return
+        if (frame[p + ch] === meta.noData) return
         weight += w
         du += unit(frame[p]) * w
-        dv += unit(frame[p + 1]) * w
-        height += (frame[p + 2] / 254) * meta.heightMax * w
-        period += (frame[p + 3] / 254) * meta.periodMax * w
+        dv += unit(frame[p + cv]) * w
+        height += (frame[p + ch] / 254) * meta.heightMax * w
+        period += (frame[p + cp] / 254) * meta.periodMax * w
       }
       add(x0, y0, (1 - fx) * (1 - fy))
       add(x1, y0, fx * (1 - fy))

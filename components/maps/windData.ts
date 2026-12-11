@@ -19,6 +19,11 @@ export interface WindFieldMeta {
   uMax: number
   vMin: number
   vMax: number
+  /**
+   * "planar": frames hold all of u, then all of v. Absent (an older polvo):
+   * interleaved u, v per point.
+   */
+  layout?: 'planar'
   /** UTC ISO timestamps, one per 3-hourly frame. */
   times: string[]
   generatedAt: string
@@ -42,7 +47,8 @@ export async function fetchWindMeta(): Promise<WindFieldMeta | null> {
 /**
  * One frame of the field build named by `version` (the meta's generatedAt).
  * The version goes in the URL: frames are cached for hours, and a rebuild
- * both changes the data and shifts which time each index holds.
+ * both changes the data and shifts which time each index holds. Asks for the
+ * planar layout (see WindFieldMeta.layout and fetchSwellFrame).
  */
 export async function fetchWindFrame(
   index: number,
@@ -50,7 +56,7 @@ export async function fetchWindFrame(
 ): Promise<Uint8Array | null> {
   try {
     const res = await fetch(
-      `${base()}/api/wind/frame/${index}?v=${encodeURIComponent(version)}`
+      `${base()}/api/wind/frame/${index}?v=${encodeURIComponent(version)}&layout=planar`
     )
     if (!res.ok) return null
     return new Uint8Array(await res.arrayBuffer())
@@ -167,6 +173,10 @@ export function createWindField(meta: WindFieldMeta): ParticleField {
   const vScale = (meta.vMax - meta.vMin) / 255
   const wx = new Float64Array(4)
   const wy = new Float64Array(4)
+  // Offset of a point's u byte, and of its v byte from it (see layout).
+  const planar = meta.layout === 'planar'
+  const stride = planar ? 1 : 2
+  const vOffset = planar ? meta.width * meta.height : 1
 
   return {
     style: WIND_STYLE,
@@ -192,9 +202,9 @@ export function createWindField(meta: WindFieldMeta): ParticleField {
         let rv = 0
         for (let i = 0; i < 4; i++) {
           const col = (((x0 - 1 + i) % meta.width) + meta.width) % meta.width
-          const p = (row * meta.width + col) * 2
+          const p = (row * meta.width + col) * stride
           ru += frame[p] * wx[i]
-          rv += frame[p + 1] * wx[i]
+          rv += frame[p + vOffset] * wx[i]
         }
         u += ru * wy[j]
         v += rv * wy[j]
