@@ -176,16 +176,16 @@ export function WindTimeline({
               {/* Selected frame as a tooltip, a child of the thumb so it's
                   centred on it exactly (placing it separately along the track
                   drifted a pixel from base-ui's measured placement). It
-                  overhangs the bar: above on mobile, where the bar sits just
-                  over the spot cards; below on desktop, where the bar is at
-                  the top. 9px = an 8px gap + the thumb's 1px border, which
+                  overhangs the bar: above on phones, where the bar sits near
+                  the bottom; below from sm up, where the bar is at the
+                  top. 9px = an 8px gap + the thumb's 1px border, which
                   children sit inside. The arrow matches the app tooltip
                   (size-2.5 rotate-45 bg-foreground). */}
               <span
                 aria-hidden
-                className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-[9px] -translate-x-1/2 rounded-md bg-foreground px-2 py-1 text-2xs font-medium whitespace-nowrap text-background tabular-nums lg:top-full lg:bottom-auto lg:mt-[9px] lg:mb-0"
+                className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-[9px] -translate-x-1/2 rounded-md bg-foreground px-2 py-1 text-2xs font-medium whitespace-nowrap text-background tabular-nums sm:top-full sm:bottom-auto sm:mt-[9px] sm:mb-0"
               >
-                <span className="absolute bottom-1 left-1/2 size-2.5 -translate-x-1/2 translate-y-[calc(50%+2px)] rotate-45 rounded-[2px] bg-foreground lg:top-1 lg:bottom-auto lg:translate-y-[calc(-50%-2px)]" />
+                <span className="absolute bottom-1 left-1/2 size-2.5 -translate-x-1/2 translate-y-[calc(50%+2px)] rotate-45 rounded-[2px] bg-foreground sm:top-1 sm:bottom-auto sm:translate-y-[calc(-50%-2px)]" />
                 {label}
               </span>
             </SliderPrimitive.Thumb>

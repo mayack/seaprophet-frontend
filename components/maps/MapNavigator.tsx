@@ -488,7 +488,7 @@ export function MapNavigator({
             // and the top-right buttons (a gap clear of each), centred in
             // that gap once it's wider than the bar's max width; nothing has
             // to move for it.
-            'sm:top-4 sm:right-(--layers-bar-right) sm:bottom-auto sm:left-(--layers-bar-left) sm:mx-auto sm:max-w-lg',
+            'sm:top-4 sm:right-(--layers-bar-right) sm:bottom-auto sm:left-(--layers-bar-left) sm:mx-auto sm:max-w-md',
             !showLayersBar &&
               'pointer-events-none translate-y-2 opacity-0 sm:-translate-y-2'
           )}
