@@ -21,6 +21,16 @@ const inter = Inter({
 
 export const metadata: Metadata = {
   title: 'Sea Prophet',
+  // Only signed-in pages show the logo, in black; the sign-in page (the
+  // public layout) has no favicon. Browsers without SVG favicons (Safari)
+  // take the PNG.
+  icons: {
+    icon: [
+      { url: '/icons/icon-32.png', sizes: '32x32', type: 'image/png' },
+      { url: '/icons/icon.svg', type: 'image/svg+xml' },
+    ],
+    apple: '/icons/apple-touch-icon.png',
+  },
 }
 
 // maximumScale stops iOS auto-zooming into focused fields under 16px (the

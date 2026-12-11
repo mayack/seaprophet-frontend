@@ -243,7 +243,7 @@ export function SettingsForm(): React.JSX.Element {
   return (
     <>
       <div className="flex flex-col sm:max-h-[min(32rem,85dvh)] sm:flex-row sm:overflow-hidden">
-        <aside className="flex shrink-0 flex-col gap-3 border-b bg-muted/50 p-5 pb-3 sm:w-52 sm:gap-3.25 sm:border-r sm:border-b-0">
+        <aside className="flex shrink-0 flex-col gap-3 border-b bg-muted/50 p-5 pb-3 sm:w-52 sm:gap-3.25 sm:border-r sm:border-b-0 sm:pb-5">
           <DialogTitle className="font-semibold">Settings</DialogTitle>
           <DialogDescription className="sr-only">
             Manage your account, appearance, and forecast preferences.
@@ -266,6 +266,8 @@ export function SettingsForm(): React.JSX.Element {
               </Button>
             ))}
           </nav>
+          {/* From sm up: at the foot of the sidebar, under the tabs. */}
+          <AppVersion className="mt-auto hidden px-3 sm:block" />
         </aside>
 
         <div className="grid min-h-0 flex-1 overflow-y-auto p-5 sm:p-6 sm:pt-14">
@@ -420,6 +422,9 @@ export function SettingsForm(): React.JSX.Element {
                   }}
                 />
               </Field>
+
+              {/* Phones: the sidebar is a tab strip, so it goes here. */}
+              <AppVersion className="pt-4 text-center sm:hidden" />
             </FieldGroup>
           </div>
           <div
@@ -681,5 +686,14 @@ function PasswordEditForm({
         </DialogFooter>
       </FieldGroup>
     </form>
+  )
+}
+
+/** The app's version (package.json), as muted text. */
+function AppVersion({ className }: { className?: string }): React.JSX.Element {
+  return (
+    <p className={cn('text-xs text-muted-foreground', className)}>
+      Version {CONFIG.version}
+    </p>
   )
 }

@@ -23,7 +23,6 @@ import { User } from '@/api/sargo/interfaces/user'
 import { Kbd, KbdGroup } from '@/components/ui/kbd'
 import { getHotkeyModifier, isEditableTarget } from '@/lib/hotkeys'
 import React, { useEffect, useState } from 'react'
-import { CONFIG } from '@/constants/config'
 import { SettingsDialog } from './SettingsDialog'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { Spinner } from '@/components/ui/spinner'
@@ -147,12 +146,6 @@ export function UserMenu({ user }: UserMenuProps): React.JSX.Element | null {
               <LogOut />
               {isSigningOut ? 'Signing out…' : 'Sign out'}
             </DropdownMenuItem>
-          </DropdownMenuGroup>
-          <DropdownMenuSeparator />
-          <DropdownMenuGroup>
-            <DropdownMenuLabel className="font-normal">
-              Version {CONFIG.version}
-            </DropdownMenuLabel>
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>

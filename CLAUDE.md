@@ -6,7 +6,7 @@ Every commit that changes what ships bumps the version in the same commit.
 `main` deploys on push, so a version is a deploy. Each repo (frontend,
 polvo, sargo) has its own version, bumped independently.
 
-Where: `package.json` → `version`. It is the single source: `CONFIG.version` reads it, and it shows in the user menu ("Version x.y.z").
+Where: `package.json` → `version`. It is the single source: `CONFIG.version` reads it, and it shows at the end of General settings ("Version x.y.z").
 
 Semantic versioning, read for this project:
 

@@ -32,6 +32,7 @@ import {
 } from './useSpotSearch'
 import { SearchBar } from './SearchBar'
 import { cn } from '@/lib/utils'
+import { SeaProphetLogo } from '@/components/common/SeaProphetLogo'
 
 /** Ignore sloppy touch outside-press that fires on the same tap as open. */
 const OPEN_DISMISS_GRACE_MS = 500
@@ -132,7 +133,8 @@ function SpotSearchCommand({
         )}
       >
         {/* pb-7 + the list's pb-1 matches the pt-8 gap below the input. */}
-        <CommandEmpty className="pt-8 pb-7 text-muted-foreground">
+        <CommandEmpty className="pt-8 pb-7 text-foreground/70">
+          {!hasQuery && <SeaProphetLogo className="mx-auto mb-4 h-14" />}
           {hasQuery
             ? isLoading
               ? 'Searching...'
