@@ -563,10 +563,10 @@ export class FieldFill {
       yNorth: mercatorY(MAX_MERCATOR_LAT),
       ySouth: mercatorY(-MAX_MERCATOR_LAT),
     }
-    const bounds = this.map.getBounds()
+    const bounds = this.viewBounds()
     if (!bounds || this.map.getZoom() < WORLD_ZOOM) return world
-    let west = bounds.getWest()
-    let east = bounds.getEast()
+    let west = bounds.west
+    let east = bounds.east
     const dx = (east - west) * MARGIN
     west -= dx
     east += dx
@@ -574,8 +574,8 @@ export class FieldFill {
       west = -180
       east = 180
     }
-    const yN = mercatorY(Math.min(bounds.getNorth(), MAX_MERCATOR_LAT))
-    const yS = mercatorY(Math.max(bounds.getSouth(), -MAX_MERCATOR_LAT))
+    const yN = mercatorY(Math.min(bounds.north, MAX_MERCATOR_LAT))
+    const yS = mercatorY(Math.max(bounds.south, -MAX_MERCATOR_LAT))
     const dy = (yS - yN) * MARGIN
     return {
       west,
@@ -686,15 +686,48 @@ export class FieldFill {
 
   /** The visible map's pixel box within `ext` rendered at w × h. */
   private viewBox(ext: Extent, w: number, h: number): PixelBox {
-    const view = this.map.getBounds()
+    const view = this.viewBounds()
     if (!view) return { x0: 0, x1: -1, y0: 0, y1: -1 }
     const span = ext.east - ext.west
     const ySpan = ext.ySouth - ext.yNorth
     return {
-      x0: Math.floor(((view.getWest() - ext.west) / span) * w),
-      x1: Math.ceil(((view.getEast() - ext.west) / span) * w),
-      y0: Math.floor(((mercatorY(view.getNorth()) - ext.yNorth) / ySpan) * h),
-      y1: Math.ceil(((mercatorY(view.getSouth()) - ext.yNorth) / ySpan) * h),
+      x0: Math.floor(((view.west - ext.west) / span) * w),
+      x1: Math.ceil(((view.east - ext.west) / span) * w),
+      y0: Math.floor(((mercatorY(view.north) - ext.yNorth) / ySpan) * h),
+      y1: Math.ceil(((mercatorY(view.south) - ext.yNorth) / ySpan) * h),
+    }
+  }
+
+  /**
+   * The whole map container's bounds. Not getBounds(): with camera padding
+   * (a spot panel open, or left behind after one closed) that returns only
+   * the padded inset, and the fill stopped at the inset's edge.
+   */
+  private viewBounds(): {
+    west: number
+    east: number
+    north: number
+    south: number
+  } | null {
+    const { clientWidth: w, clientHeight: h } = this.map.getContainer()
+    if (!w || !h) return null
+    try {
+      const corners = [
+        [0, 0],
+        [w, 0],
+        [w, h],
+        [0, h],
+      ].map(([x, y]) => this.map.unproject([x, y]))
+      const lngs = corners.map((c) => c.lng)
+      const lats = corners.map((c) => c.lat)
+      return {
+        west: Math.min(...lngs),
+        east: Math.max(...lngs),
+        north: Math.max(...lats),
+        south: Math.min(...lats),
+      }
+    } catch {
+      return null
     }
   }
 
