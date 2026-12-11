@@ -3,12 +3,15 @@ import type { ParticleField } from './particleEngine'
 import { seaPolygons, type TileFeature } from './waterBodies'
 import { BASEMAP_LABEL_LAYERS, copyLabelLayer } from './basemapLabels'
 import {
+  blendValues,
+  buildLut,
+  colourValues,
   crossFadeOpacities,
   latFromMercatorY,
   mercatorY,
   type Extent,
-  type FillGrid,
   type FillStop,
+  type FillValues,
 } from './fillGrid'
 import { FillSampler } from './fillSampler'
 
@@ -114,6 +117,9 @@ const MAX_MERCATOR_LAT = 85.0511
 const SETTLE_FADE_MS = 250
 // Give up waiting for Mapbox to load an image after this long and swap anyway.
 const LOAD_TIMEOUT_MS = 1500
+// Shorter changes cross-fade; longer ones morph the colours (see morph).
+const MORPH_MIN_MS = 200
+const MORPH_STEP_FRAMES = 2
 // Longest wait for the map to draw a new fill picture before fading it in.
 const RENDER_TIMEOUT_MS = 300
 /** A pixel rectangle; x1 and y1 are exclusive. */
@@ -187,6 +193,15 @@ export class FieldFill {
   private field: ParticleField
   private style: FieldFillStyle
   private sampler: FillSampler
+  private lut: Float32Array
+  // What's on screen: the values painted, where, and the frame they are
+  // (null part-way through a morph between two).
+  private shown: {
+    ext: Extent
+    zoom: number
+    grid: FillValues
+    frame: Uint8Array | null
+  } | null = null
   private canvas = document.createElement('canvas')
   private frame: Uint8Array | null = null
   private painted: PaintedAlpha | null = null
@@ -222,6 +237,7 @@ export class FieldFill {
     // A style swap (theme change) drops our sources and layers, and brings
     // its own label colours.
     this.cancelFade()
+    this.shown = null
     this.added = [false, false]
     this.stack = []
     this.front = 0
@@ -244,7 +260,8 @@ export class FieldFill {
     this.map = map
     this.field = field
     this.style = style
-    this.sampler = new FillSampler(field, style.colorStops)
+    this.sampler = new FillSampler(field)
+    this.lut = buildLut(style.colorStops)
     map.on('moveend', this.moveEndHandler)
     map.on('style.load', this.styleLoadHandler)
     map.on('sourcedata', this.sourceDataHandler)
@@ -569,26 +586,15 @@ export class FieldFill {
   }
 
   /**
-   * Paint `grid` (the coarse grid for `ext`, from the sampler) into the
-   * canvas, as seen at `zoom`.
+   * Build the water mask for `grid` (the coarse grid for `ext`, from the
+   * sampler) as seen at `zoom`, which paintColour cuts the colour to.
    */
-  private paint(grid: FillGrid, ext: Extent, zoom: number): void {
-    const { w, h, maskSea } = grid
-    const colour = new ImageData(
-      grid.rgba as Uint8ClampedArray<ArrayBuffer>,
-      w,
-      h
-    )
-
-    // Unclipped, there's no coastline to keep crisp: the coarse grid is the
-    // image, and Mapbox's linear resampling smooths it on screen.
+  private paintMask(grid: FillValues, ext: Extent, zoom: number): void {
     if (!this.clips) {
-      const out = this.sizedContext(this.canvas, w, h)
-      out?.putImageData(colour, 0, 0)
       this.painted = null
       return
     }
-
+    const { w, h, maskSea } = grid
     // The image Mapbox shows, about one pixel per CSS px, so the coastline
     // is crisp. The canvas does the per-pixel work: colour scaled up
     // smoothly from the coarse grid, cut to the water mask.
@@ -605,8 +611,7 @@ export class FieldFill {
     const fh = Math.max(h, Math.round(screenH * scale))
     const mask = this.sizedContext(this.maskCanvas, fw, fh)
     const scratch = this.sizedContext(this.scratchCanvas, w, h, true)
-    const out = this.sizedContext(this.canvas, fw, fh)
-    if (!mask || !scratch || !out) return
+    if (!mask || !scratch) return
 
     // The mask. Everywhere first, the land mask's sea, blended: what shows
     // in the margin outside the view.
@@ -628,14 +633,6 @@ export class FieldFill {
       mask.restore()
     }
 
-    // Colour, cut to the mask.
-    scratch.putImageData(colour, 0, 0)
-    out.imageSmoothingEnabled = true
-    out.drawImage(this.scratchCanvas, 0, 0, fw, fh)
-    out.globalCompositeOperation = 'destination-in'
-    out.drawImage(this.maskCanvas, 0, 0)
-    out.globalCompositeOperation = 'source-over'
-
     // Particles follow the mask (not the ramp's alpha, so crests stay on
     // calm water the fill leaves clear), kept at the coarse size.
     scratch.clearRect(0, 0, w, h)
@@ -644,6 +641,35 @@ export class FieldFill {
     const alpha = new Uint8Array(w * h)
     for (let k = 0; k < alpha.length; k++) alpha[k] = shrunk[k * 4 + 3]
     this.painted = { ext, w, h, alpha }
+  }
+
+  /** Colour `values` (the coarse grid) into the canvas, cut to the mask. */
+  private paintColour(values: Float32Array, w: number, h: number): void {
+    const colour = new ImageData(
+      colourValues(
+        values,
+        this.style.colorStops,
+        this.lut
+      ) as Uint8ClampedArray<ArrayBuffer>,
+      w,
+      h
+    )
+    // Unclipped, there's no coastline to keep crisp: the coarse grid is the
+    // image, and Mapbox's linear resampling smooths it on screen.
+    if (!this.clips) {
+      this.sizedContext(this.canvas, w, h)?.putImageData(colour, 0, 0)
+      return
+    }
+    const { width: fw, height: fh } = this.maskCanvas
+    const scratch = this.sizedContext(this.scratchCanvas, w, h, true)
+    const out = this.sizedContext(this.canvas, fw, fh)
+    if (!scratch || !out) return
+    scratch.putImageData(colour, 0, 0)
+    out.imageSmoothingEnabled = true
+    out.drawImage(this.scratchCanvas, 0, 0, fw, fh)
+    out.globalCompositeOperation = 'destination-in'
+    out.drawImage(this.maskCanvas, 0, 0)
+    out.globalCompositeOperation = 'source-over'
   }
 
   /** `canvas` resized to w × h (which clears it), with its 2D context. */
@@ -693,7 +719,13 @@ export class FieldFill {
     const zoom = this.map.getZoom()
     const grid = await this.sampler.sample(frame, ext, this.clips)
     if (this.destroyed) return
-    this.paint(grid, ext, zoom)
+    const from = this.morphFrom(frame, ext, zoom, fadeMs)
+    if (from) {
+      await this.morph(from, grid, frame, fadeMs)
+      return
+    }
+    this.paintMask(grid, ext, zoom)
+    this.paintColour(grid.values, grid.w, grid.h)
     const north = latFromMercatorY(ext.yNorth)
     const south = latFromMercatorY(ext.ySouth)
     const coordinates: [
@@ -772,6 +804,72 @@ export class FieldFill {
 
     this.crossFade(slot, fadeMs)
     this.front = slot
+    this.shown = { ext, zoom, grid, frame }
+  }
+
+  /**
+   * The values to morph a new frame from: what's on screen, if it's another
+   * frame drawn for this same view, and there's time to morph.
+   */
+  private morphFrom(
+    frame: Uint8Array,
+    ext: Extent,
+    zoom: number,
+    ms: number
+  ): FillValues | null {
+    const shown = this.shown
+    if (!shown || ms < MORPH_MIN_MS || shown.frame === frame) return null
+    if (shown.zoom !== zoom || !sameExtent(shown.ext, ext)) return null
+    if (!this.added[this.front] || !this.map.getLayer(LAYER_IDS[this.front])) {
+      return null
+    }
+    return shown.grid
+  }
+
+  /**
+   * Move the picture on screen from `from`'s values to `to`'s over `ms`:
+   * each step blends the values and recolours them, so colours travel
+   * along the ramp rather than one picture dissolving into the next. The
+   * view hasn't moved, so the mask stays; only the colour is redrawn, in
+   * place. A newer request ends it early and morphs on from where it got.
+   */
+  private async morph(
+    from: FillValues,
+    to: FillValues,
+    frame: Uint8Array,
+    ms: number
+  ): Promise<void> {
+    const shown = this.shown
+    if (!shown) return
+    this.fade?.finish()
+    const slot = this.front
+    const id = LAYER_IDS[slot]
+    const start = performance.now()
+    for (;;) {
+      const t = Math.min(1, (performance.now() - start) / ms)
+      const values = t >= 1 ? to.values : blendValues(from.values, to.values, t)
+      this.paintColour(values, to.w, to.h)
+      const source = this.map.getSource(id) as mapboxgl.CanvasSource | undefined
+      if (!source || !this.style_()) return
+      const ctx = this.sizedContext(
+        this.slotCanvases[slot],
+        this.canvas.width,
+        this.canvas.height
+      )
+      ctx?.drawImage(this.canvas, 0, 0)
+      source.play()
+      // Every other map frame (~30 steps a second): smooth for colour, and
+      // half the picture uploads.
+      await this.rendered(MORPH_STEP_FRAMES)
+      ;(this.map.getSource(id) as mapboxgl.CanvasSource | undefined)?.pause()
+      this.shown = {
+        ext: shown.ext,
+        zoom: shown.zoom,
+        grid: { ...to, values },
+        frame: t >= 1 ? frame : null,
+      }
+      if (t >= 1 || this.dirty || this.destroyed) return
+    }
   }
 
   /**
@@ -869,4 +967,13 @@ export class FieldFill {
   private firstSymbolLayer(): string | undefined {
     return this.style_()?.layers?.find((l) => l.type === 'symbol')?.id
   }
+}
+
+function sameExtent(a: Extent, b: Extent): boolean {
+  return (
+    a.west === b.west &&
+    a.east === b.east &&
+    a.yNorth === b.yNorth &&
+    a.ySouth === b.ySouth
+  )
 }

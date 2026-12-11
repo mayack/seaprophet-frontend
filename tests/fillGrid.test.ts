@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  blendValues,
+  colourValues,
   crossFadeOpacities,
   LUT_SIZE,
   buildLut,
@@ -145,12 +147,10 @@ describe('FillSampler', () => {
       minSpeed: 0,
       spec: { kind: 'wind' },
     } as unknown as ParticleField
-    const sampler = new FillSampler(field, stops)
+    const sampler = new FillSampler(field)
     const grid = await sampler.sample(new Uint8Array(), world, false)
     expect(grid.w * grid.h).toBeGreaterThan(0)
-    expect([...grid.rgba.slice(0, 3)].map((v) => Math.round(v))).toEqual([
-      100, 200, 250,
-    ])
+    expect(grid.values[0]).toBe(10)
     sampler.destroy()
   })
 })
@@ -189,5 +189,42 @@ describe('crossFadeOpacities', () => {
       expect(crossFadeOpacities(1, 0.7, onTop).outgoing).toBe(0)
       expect(crossFadeOpacities(1, 0.7, onTop).incoming).toBeCloseTo(0.7, 9)
     }
+  })
+})
+
+describe('blendValues', () => {
+  const nan = Number.NaN
+  const from = new Float32Array([0, 2, nan, 4, nan])
+  const to = new Float32Array([10, 2, 6, nan, nan])
+
+  it('moves each value t of the way', () => {
+    const mid = blendValues(from, to, 0.25)
+    expect(mid[0]).toBeCloseTo(2.5)
+    expect(mid[1]).toBe(2)
+  })
+
+  it('takes the side that has data for its half of the way', () => {
+    expect(blendValues(from, to, 0.4)[2]).toBeNaN()
+    expect(blendValues(from, to, 0.6)[2]).toBe(6)
+    expect(blendValues(from, to, 0.4)[3]).toBe(4)
+    expect(blendValues(from, to, 0.6)[3]).toBeNaN()
+    expect(blendValues(from, to, 0.5)[4]).toBeNaN()
+  })
+
+  it('ends on the new values', () => {
+    expect([...blendValues(from, to, 1)]).toEqual([...to])
+  })
+
+  it('passes through the ramp rather than mixing its ends', () => {
+    // Blue at 0 and 10, red at 5: halfway from 0 to 10 is red, where mixing
+    // the two pictures would stay blue.
+    const ramp: FillStop[] = [
+      [0, 0, 0, 255],
+      [5, 255, 0, 0],
+      [10, 0, 0, 255],
+    ]
+    const half = blendValues(new Float32Array([0]), new Float32Array([10]), 0.5)
+    const rgba = colourValues(half, ramp, buildLut(ramp), () => 0.5)
+    expect([...rgba.slice(0, 3)]).toEqual([255, 0, 0])
   })
 })

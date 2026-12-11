@@ -1,29 +1,18 @@
-import {
-  buildLut,
-  sampleFillGrid,
-  type Extent,
-  type FillGrid,
-  type FillStop,
-} from './fillGrid'
+import { sampleFillValues, type Extent, type FillValues } from './fillGrid'
 import type { FillRequest, FillResponse } from './fillWorker'
 import type { ParticleField } from './particleEngine'
 
 /**
- * Samples the fill's grid in a worker (fillWorker.ts), so a render costs the
+ * Samples the fill's grid values in a worker (fillWorker.ts), so a render costs the
  * main thread only the compositing; on the main thread instead when the
  * field has no spec to rebuild from, or the worker can't start or fails.
  */
 export class FillSampler {
   private worker: Worker | null = null
   private nextId = 0
-  private pending = new Map<number, (grid: FillGrid | null) => void>()
-  private lut: Float32Array
+  private pending = new Map<number, (grid: FillValues | null) => void>()
 
-  constructor(
-    private field: ParticleField,
-    private stops: FillStop[]
-  ) {
-    this.lut = buildLut(stops)
+  constructor(private field: ParticleField) {
     if (!field.spec || typeof Worker === 'undefined') return
     try {
       this.worker = new Worker(new URL('./fillWorker.ts', import.meta.url), {
@@ -44,18 +33,17 @@ export class FillSampler {
     frame: Uint8Array,
     ext: Extent,
     clips: boolean
-  ): Promise<FillGrid> {
+  ): Promise<FillValues> {
     const spec = this.field.spec
     if (this.worker && spec) {
       const id = this.nextId++
-      const grid = await new Promise<FillGrid | null>((resolve) => {
+      const grid = await new Promise<FillValues | null>((resolve) => {
         this.pending.set(id, resolve)
         const request: FillRequest = {
           id,
           spec,
           frame,
           ext,
-          stops: this.stops,
           clips,
         }
         this.worker?.postMessage(request)
@@ -64,7 +52,7 @@ export class FillSampler {
       // The worker failed this one: from now on, sample here.
       this.dropWorker()
     }
-    return sampleFillGrid(this.field, frame, ext, this.stops, clips, this.lut)
+    return sampleFillValues(this.field, frame, ext, clips)
   }
 
   destroy(): void {

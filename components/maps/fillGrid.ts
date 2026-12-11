@@ -30,6 +30,16 @@ export interface SampledField {
   coverage?: (lon: number, lat: number) => number
 }
 
+/** The field's values on the fill's coarse grid. */
+export interface FillValues {
+  w: number
+  h: number
+  /** Value per cell; NaN where the field has no data. */
+  values: Float32Array
+  /** 1 where the land mask puts the sea (all 0 when not clipping). */
+  maskSea: Uint8Array
+}
+
 export interface FillGrid {
   w: number
   h: number
@@ -102,11 +112,26 @@ export function sampleFillGrid(
   lut: Float32Array = buildLut(stops),
   random: () => number = Math.random
 ): FillGrid {
+  const grid = sampleFillValues(field, frame, ext, clips)
+  return {
+    w: grid.w,
+    h: grid.h,
+    rgba: colourValues(grid.values, stops, lut, random),
+    maskSea: grid.maskSea,
+  }
+}
+
+/** The field's value at each cell centre of the grid for `ext`. */
+export function sampleFillValues(
+  field: SampledField,
+  frame: Uint8Array,
+  ext: Extent,
+  clips: boolean
+): FillValues {
   const { w, h } = gridSize(ext)
-  const lutScale = (LUT_SIZE - 1) / stops[stops.length - 1][0]
   const lonStep = (ext.east - ext.west) / w
   const yStep = (ext.ySouth - ext.yNorth) / h
-  const rgba = new Uint8ClampedArray(w * h * 4)
+  const values = new Float32Array(w * h).fill(NaN)
   const maskSea = new Uint8Array(w * h)
   for (let j = 0; j < h; j++) {
     const lat = latFromMercatorY(ext.yNorth + (j + 0.5) * yStep)
@@ -123,18 +148,53 @@ export function sampleFillGrid(
             : 0
       }
       const s = field.sample(frame, lon, lat)
-      if (!s) continue
-      const l = Math.min(LUT_SIZE - 1, Math.round(s.value * lutScale)) * 4
-      // Dither by up to half a level (the store rounds to the nearest), so
-      // long, gentle gradients don't break into 8-bit bands.
-      const d = random() - 0.5
-      rgba[k * 4] = lut[l] + d
-      rgba[k * 4 + 1] = lut[l + 1] + d
-      rgba[k * 4 + 2] = lut[l + 2] + d
-      rgba[k * 4 + 3] = lut[l + 3]
+      if (s) values[k] = s.value
     }
   }
-  return { w, h, rgba, maskSea }
+  return { w, h, values, maskSea }
+}
+
+/**
+ * Values `t` of the way from `from` to `to`, cell by cell. Where only one
+ * side has data, the cell takes it for the half of the way nearer to it.
+ */
+export function blendValues(
+  from: Float32Array,
+  to: Float32Array,
+  t: number
+): Float32Array {
+  const out = new Float32Array(to.length)
+  for (let k = 0; k < out.length; k++) {
+    const a = from[k]
+    const b = to[k]
+    if (a === a && b === b) out[k] = a + (b - a) * t
+    else out[k] = t < 0.5 ? a : b
+  }
+  return out
+}
+
+/** Colour per cell from the ramp, dithered; clear where a value is NaN. */
+export function colourValues(
+  values: Float32Array,
+  stops: FillStop[],
+  lut: Float32Array,
+  random: () => number = Math.random
+): Uint8ClampedArray {
+  const lutScale = (LUT_SIZE - 1) / stops[stops.length - 1][0]
+  const rgba = new Uint8ClampedArray(values.length * 4)
+  for (let k = 0; k < values.length; k++) {
+    const value = values[k]
+    if (value !== value) continue
+    const l = Math.min(LUT_SIZE - 1, Math.round(value * lutScale)) * 4
+    // Dither by up to half a level (the store rounds to the nearest), so
+    // long, gentle gradients don't break into 8-bit bands.
+    const d = random() - 0.5
+    rgba[k * 4] = lut[l] + d
+    rgba[k * 4 + 1] = lut[l + 1] + d
+    rgba[k * 4 + 2] = lut[l + 2] + d
+    rgba[k * 4 + 3] = lut[l + 3]
+  }
+  return rgba
 }
 
 /**

@@ -1,11 +1,9 @@
 /// <reference lib="webworker" />
 import { loadLandMask } from '@/lib/landMask'
 import {
-  buildLut,
-  sampleFillGrid,
+  sampleFillValues,
   type Extent,
-  type FillGrid,
-  type FillStop,
+  type FillValues,
   type SampledField,
 } from './fillGrid'
 import type { FieldSpec } from './particleEngine'
@@ -22,16 +20,14 @@ export interface FillRequest {
   spec: FieldSpec
   frame: Uint8Array
   ext: Extent
-  stops: FillStop[]
   clips: boolean
 }
 
 export type FillResponse =
-  | { id: number; grid: FillGrid }
+  | { id: number; grid: FillValues }
   | { id: number; error: string }
 
 let field: { key: string; built: Promise<SampledField> } | null = null
-let lut: { key: string; table: Float32Array } | null = null
 
 function fieldFor(spec: FieldSpec): Promise<SampledField> {
   const key = `${spec.kind}:${spec.meta.generatedAt}:${spec.kind === 'swell' && spec.masked}`
@@ -48,20 +44,11 @@ function fieldFor(spec: FieldSpec): Promise<SampledField> {
 }
 
 self.onmessage = async (event: MessageEvent<FillRequest>): Promise<void> => {
-  const { id, spec, frame, ext, stops, clips } = event.data
+  const { id, spec, frame, ext, clips } = event.data
   try {
-    const key = JSON.stringify(stops)
-    if (lut?.key !== key) lut = { key, table: buildLut(stops) }
-    const grid = sampleFillGrid(
-      await fieldFor(spec),
-      frame,
-      ext,
-      stops,
-      clips,
-      lut.table
-    )
+    const grid = sampleFillValues(await fieldFor(spec), frame, ext, clips)
     const reply: FillResponse = { id, grid }
-    self.postMessage(reply, [grid.rgba.buffer, grid.maskSea.buffer])
+    self.postMessage(reply, [grid.values.buffer, grid.maskSea.buffer])
   } catch (error) {
     const reply: FillResponse = { id, error: String(error) }
     self.postMessage(reply)
