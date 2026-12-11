@@ -538,7 +538,7 @@ export function MapNavigator({
           {barLayer && !isEditing && (
             <LayerLegend
               layer={barLayer}
-              className="mx-2 mb-2 w-auto shadow-none sm:hidden"
+              className="mx-2 mb-2 w-auto shadow-none ring-0 sm:hidden"
             />
           )}
         </Card>
