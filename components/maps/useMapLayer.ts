@@ -9,6 +9,7 @@ import { createSwellField, fetchSwellFrame, fetchSwellMeta } from './swellData'
 import { loadLandMask } from '@/lib/landMask'
 import { useTopBar, type MapLayer } from '@/contexts/TopBarContext'
 import { useMapTheme } from './utils'
+import { nowFrameIndex, withinForecast } from './frameTimes'
 
 export interface UseMapLayerReturn {
   activeLayer: MapLayer | null
@@ -92,34 +93,6 @@ const FRAME_CACHE_BYTES = 64 * 1024 * 1024
 // Timeline length assumed before a layer's meta arrives (5 days of 3h bands).
 // Only affects the scrubber's initial extent; the real count replaces it.
 const FALLBACK_BAND_COUNT = 40
-// Forecast length shown, matching polvo's FORECAST_DAYS. Also trims a longer
-// meta (an older polvo, or meta cached in Redis from before the change).
-const FORECAST_DAYS = 5
-const DAY_MS = 24 * 60 * 60 * 1000
-
-/** Frames within FORECAST_DAYS of the first one. */
-function withinForecast(times: string[]): string[] {
-  if (times.length === 0) return times
-  const end = new Date(`${times[0]}:00Z`).getTime() + FORECAST_DAYS * DAY_MS
-  return times.filter((t) => new Date(`${t}:00Z`).getTime() < end)
-}
-
-/**
- * Index of the frame at or just before the real clock — the timeline's "Now".
- * Frames begin at the model run's start (up to ~a day in the past), so we
- * start the scrubber here rather than at frame 0, and treat this as the left
- * edge (past frames aren't shown).
- */
-function nowFrameIndex(times: string[]): number {
-  const now = Date.now()
-  let idx = 0
-  for (let i = 0; i < times.length; i++) {
-    if (new Date(`${times[i]}:00Z`).getTime() <= now) idx = i
-    else break
-  }
-  return idx
-}
-
 /**
  * Owns the animated particle overlay for the active layer (wind or swell):
  * switching layers creates a fresh Canvas2D engine (see particleEngine.ts),

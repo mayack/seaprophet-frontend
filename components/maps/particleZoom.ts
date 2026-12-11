@@ -62,3 +62,39 @@ export function zoomSpeedFactor(
   if (zoom >= ZOOM_FULL_SPEED) return 1
   return Math.max(ZOOM_SPEED_MIN, Math.pow(2, (zoom - ZOOM_FULL_SPEED) * slope))
 }
+
+/** A [zoom, factor] stops multiplier at `zoom` (1 without stops). */
+export function byZoom(
+  stops: [number, number][] | undefined,
+  zoom: number
+): number {
+  if (!stops || stops.length === 0) return 1
+  if (zoom <= stops[0][0]) return stops[0][1]
+  for (let i = 1; i < stops.length; i++) {
+    const [z1, f1] = stops[i]
+    if (zoom <= z1) {
+      const [z0, f0] = stops[i - 1]
+      return f0 + ((f1 - f0) * (zoom - z0)) / (z1 - z0)
+    }
+  }
+  return stops[stops.length - 1][1]
+}
+
+/** [minPx, maxPx] at `zoom` from [zoom, minPx, maxPx] stops, highest first. */
+export function smearAtZoom(
+  stops: [number, number, number][],
+  zoom: number
+): [number, number] {
+  const first = stops[0]
+  if (zoom >= first[0]) return [first[1], first[2]]
+  for (let i = 1; i < stops.length; i++) {
+    const [z1, min1, max1] = stops[i]
+    if (zoom >= z1) {
+      const [z0, min0, max0] = stops[i - 1]
+      const t = (z0 - zoom) / (z0 - z1)
+      return [min0 + (min1 - min0) * t, max0 + (max1 - max0) * t]
+    }
+  }
+  const last = stops[stops.length - 1]
+  return [last[1], last[2]]
+}

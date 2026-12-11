@@ -143,9 +143,9 @@ const WIND_STYLE: ParticleStyle = {
 }
 
 // Below this the air is dead (or a land grid point) and a particle would sit
-// still forever, so it respawns. Kept very low on purpose: the source field is
-// 1°, and a higher threshold evacuates whole light-wind regions — the calm SE
-// corner of Biscay used to render as blank ocean with a hard edge at the coast.
+// still forever, so it respawns. Kept very low on purpose: a higher threshold
+// evacuates whole light-wind regions — on the old 1° grid, the calm SE corner
+// of Biscay rendered as blank ocean with a hard edge at the coast.
 const DEAD_AIR_MS = 0.05
 
 /** Cubic B-spline weights for the four samples around fraction t. */
@@ -162,11 +162,11 @@ function cubicWeights(t: number, out: Float64Array): void {
 /**
  * The wind field for the particle engine and its fill: u,v (m/s) coloured
  * by speed. Interpolated with a cubic B-spline, which is smooth through
- * curvature (C2) and doesn't pass exactly through the grid points. The grid
- * is 1°: bilinear and then Catmull-Rom both left the fill's colour bands
- * kinked along the grid lines, a visible mesh when zoomed in, where Windy's
- * (on a much finer grid) flow organically. The B-spline's slight smoothing
- * is far below what the 1° data can resolve anyway.
+ * curvature (C2) and doesn't pass exactly through the grid points. Chosen
+ * when the grid was 1°: bilinear and then Catmull-Rom both left the fill's
+ * colour bands kinked along the grid lines, a visible mesh when zoomed in,
+ * where Windy's flow organically. At 0.25° the kinks would be finer but
+ * still there, and the B-spline's slight smoothing costs nothing visible.
  */
 export function createWindField(meta: WindFieldMeta): ParticleField {
   const uScale = (meta.uMax - meta.uMin) / 255

@@ -18,7 +18,7 @@ import { seaPolygons, type TileFeature } from './waterBodies'
  * estuaries joined to the sea stay. The
  * coarse land mask stands in where the water tiles aren't loaded (the
  * margin outside the view, the moment before they arrive). Colour is worked
- * out on a coarse grid (the data is 0.5°, so more detail buys nothing); the
+ * out on a coarse grid (about as fine as the 0.25° data; see MAX_PIXELS); the
  * mask is drawn at about screen resolution, anti-aliased, so the coastline
  * stays crisp.
  * Mapbox carries the image through pans and zooms; it's re-rendered when the
@@ -97,7 +97,9 @@ const LABEL_SLOT = 'top'
 // unless the style asks for another (FieldFillStyle.slot).
 const FILL_SLOT = 'bottom'
 // Coarse grid budget: every pixel is a field sample on the main thread
-// (~50 ms here), and the data is 0.5°, so more buys nothing.
+// (~50 ms here). 500 across reach the 0.25° data's own spacing once the
+// painted area is under ~125° wide (about zoom 3.5); wider, the screen
+// itself is ~0.25° a pixel, so a finer grid wouldn't show.
 const MAX_PIXELS = 250_000
 const MAX_SIDE = 1024
 // The image Mapbox shows: about one pixel per CSS px, for a crisp coast.
