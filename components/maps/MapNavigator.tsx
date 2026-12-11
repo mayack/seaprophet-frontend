@@ -56,11 +56,7 @@ import type { MapNavigatorProps } from '@/types/map'
 import { useSpotPanel } from '@/contexts/SpotPanelContext'
 import { SearchSpots } from '@/components/spot/SearchSpots'
 import { WindTimeline } from '@/components/maps/WindTimeline'
-import {
-  LayerSwitcher,
-  LayersMenu,
-  MAP_LAYERS,
-} from '@/components/maps/LayersMenu'
+import { LayerToggles, MAP_LAYERS } from '@/components/maps/LayerToggles'
 import { UserMenu } from '@/components/common/UserMenu'
 import { MultiviewsMenu } from '@/components/multiviews/MultiviewsMenu'
 import { FavoritesMenu } from '@/components/common/FavoritesMenu'
@@ -199,8 +195,8 @@ export function MapNavigator({
   // Hidden while placing the home spot (its instruction banner sits where the
   // bar does on desktop) and behind a fully expanded mobile sheet.
   const showLayersBar = activeLayer !== null && !isEditing && !mapTouchBlocked
-  // The bar's layer, held after it's switched off so its icon and label stay
-  // put while the bar fades out.
+  // The bar's layer, held after it's switched off so its label stays put
+  // while the bar fades out.
   const [barLayer, setBarLayer] = useState(activeLayer)
   if (activeLayer && activeLayer !== barLayer) setBarLayer(activeLayer)
   const barLayerButton = MAP_LAYERS.find((b) => b.layer === barLayer)
@@ -497,15 +493,6 @@ export function MapNavigator({
               'pointer-events-none translate-y-2 opacity-0 sm:-translate-y-2'
           )}
         >
-          {/* Which layer the timeline is playing, same icon as its toggle;
-            opens the layer menu to switch. */}
-          {barLayerButton && (
-            <LayerSwitcher
-              activeLayer={activeLayer}
-              setActiveLayer={setActiveLayer}
-              Icon={barLayerButton.Icon}
-            />
-          )}
           <div className="flex min-w-0 flex-1 justify-center">
             {/* Forecast timeline for the active layer — frames from polvo,
               refreshed with the forecast prewarm (wind 3-hourly ECMWF, swell
@@ -686,12 +673,10 @@ export function MapNavigator({
                     </TooltipContent>
                   </Tooltip>
                 </div>
-                <div className="rounded-md shadow-sm ring-1 ring-foreground/10">
-                  <LayersMenu
-                    activeLayer={activeLayer}
-                    setActiveLayer={setActiveLayer}
-                  />
-                </div>
+                <LayerToggles
+                  activeLayer={activeLayer}
+                  setActiveLayer={setActiveLayer}
+                />
                 {isLoading && (
                   <div
                     className="flex size-8 items-center justify-center"
