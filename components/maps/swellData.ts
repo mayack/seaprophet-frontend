@@ -1,5 +1,6 @@
 import { CONFIG } from '@/constants/config'
 import type { LandMask } from '@/lib/landMask'
+import type { SwellFieldMeta } from './fieldContract'
 import type { FieldFillStyle } from './fieldFill'
 import type { ColorStop, ParticleField, ParticleStyle } from './particleEngine'
 
@@ -9,29 +10,7 @@ import type { ColorStop, ParticleField, ParticleStyle } from './particleEngine'
  * the same reasons as the wind frames (see windData.ts).
  */
 
-export interface SwellFieldMeta {
-  width: number
-  height: number
-  lon0: number
-  lat0: number
-  step: number
-  /** 4: u, v (unit direction of travel), height, period. */
-  bytesPerPoint: number
-  /**
-   * "planar": frames hold all of u, then v, height and period. Absent (an
-   * older polvo): interleaved, one point's four bytes after another.
-   */
-  layout?: 'planar'
-  /** Height byte meaning "no data" (land, ice). */
-  noData: number
-  /** Height bytes 0..254 → 0..heightMax (m). */
-  heightMax: number
-  /** Period bytes 0..254 → 0..periodMax (s). */
-  periodMax: number
-  /** UTC ISO timestamps, one per 6-hourly frame. */
-  times: string[]
-  generatedAt: string
-}
+export type { SwellFieldMeta } from './fieldContract'
 
 const base = (): string => CONFIG.api.urls.polvo
 
@@ -123,32 +102,19 @@ const HEIGHT_SPEED_REF_M = 1.5
 const HEIGHT_SPEED_MIN = 0.35
 const HEIGHT_SPEED_MAX = 1.8
 
-// Short crest marks across the direction of travel, as Windy's: strokes
-// along the crest with only a short trail behind. Measured off the Alentejo
-// (a 1.5 m, 10 s sea from 305°), Windy's marks are ≈8.5 x 5.5 screenshot px
-// at its zooms 9, 11 and 14, the long side along the crest in 95% of them;
-// ours, with a ≈4 px crest and a trail up to 6 px, came out as squares.
-// So crests run ≈4 px at 0.5 m up to ≈5.4 px from 2.5 m (× ±30% at random,
-// so they don't read as hatching), 1.3-1.7 px thick, each smeared back along
-// its travel by 1.5-2 px, up to 4 px for fast long-period seas, fading
-// steeply back from a crisp leading edge (crestSmear; Atlantic drift
-// ≈0.22 px/frame, Alboran ≈0.10). Cut to 2.5 px, the trail faded out of
-// sight and the marks read as bare slashes. No blur: soft front
-// edges read as blurred. Windy's zoom is ≈0.34 above ours at the same view.
-// They're spread a little apart (one per 420 px²), leaving Windy's gaps.
-// Drawn in overlay: a lighter, whiter shade of the fill under each (pale
-// blue on blue, pale pink on magenta; ×1.5, then 42% toward white, at most),
-// not white paint, each a little brighter or fainter than the next
-// (opacityJitter). They live only a few seconds (2.5–6 s), fading in and
-// out, so they stay spread evenly over the sea; long-lived ones drifted into
-// streams with gaps between. They drift at ≈0.1 px/frame for a 9 s, 1.5 m
-// sea (see the speed notes above), slowing down zoomed out as each pixel
-// covers more sea, but less than the wind (≈54% at zoom 6, 39% at zoom 5).
-// Zoomed out they shrink a little, to 80% of their zoom-8 size by zoom
-// 6 (but keep their line width, so they stay solid dashes like Windy's
-// rather than striped wisps), and get up to 2.5× denser (Windy's at zoom 5
-// are ≈60% and ≈2.3×, but smaller read as a dust of specks), within the
-// engine's particle cap.
+// Short crest marks across the direction of travel, matched to Windy's
+// waves side by side (its marks are ≈8.5 × 5.5 screenshot px, long side
+// along the crest, at every zoom; its zoom reads ≈0.34 above ours):
+// - crests ≈4 px long at 0.5 m up to ≈5.4 px from 2.5 m, ±30% at random so
+//   they don't read as hatching, 1.3-1.7 px thick;
+// - each smeared 1.5-4 px back along its travel by speed, fading steeply
+//   from a crisp leading edge (crestSmear), no blur;
+// - one per 420 px², living 2.5-6 s and fading in and out, so they stay
+//   spread over the sea instead of drifting into streams;
+// - drawn in overlay, a lighter shade of the fill under each rather than
+//   white paint, each a little brighter or fainter (opacityJitter);
+// - drifting ≈0.1 px/frame for a 9 s, 1.5 m sea (see the speed notes
+//   above); the zoom table sets how that and the rest change with zoom.
 const SWELL_STYLE: ParticleStyle = {
   shape: 'crest',
   speedScale: 0.09,
@@ -168,15 +134,6 @@ const SWELL_STYLE: ParticleStyle = {
   crestSmear: {
     fromSpeed: 0.12,
     fullSpeed: 0.24,
-    // [zoom, minPx, maxPx]: a short trail on every crest, as Windy's (a
-    // longer one for fast seas), shortening further below 6.
-    byZoom: [
-      [8.5, 1.5, 4],
-      [7.5, 2, 4],
-      [6, 1.5, 3.5],
-      [5, 1.2, 2.5],
-      [4, 1, 2],
-    ],
     stepPx: 1,
     // Steep, so the trail runs from the crest's colour to transparent, as
     // Windy's: the copies overlap (stepPx under the stroke width) and add up,
@@ -186,31 +143,46 @@ const SWELL_STYLE: ParticleStyle = {
   lengthJitter: 0.3,
   opacityJitter: 0.5,
   overlay: { strength: 0.5, whiten: 0.42 },
-  slowWhenZoomedOut: true,
-  zoomOutSpeedSlope: 0.45,
-  minZoomSize: 0.8,
-  // Windy's marks keep one size zoomed in (≈8.5 × 5.5 screenshot px at its
-  // zooms 9, 11 and 14); grown 1.2× they read as blocks.
-  maxZoomSize: 1,
-  keepWidthZoomedOut: true,
-  maxZoomedOutDensity: 2.5,
-  // Zoomed in, Windy's marks are ≈75% as many as ours were (Costa
-  // Vicentina, ≈105 vs 130 per 100k px at zoom 11, ≈66 vs 85 at 14), and
-  // they keep thinning past 14 where zoomDensityFactor holds (Arrifana,
-  // ≈48 at Windy's 15 vs our ≈62 at ≈15.3).
-  densityByZoom: [
-    [8, 1],
-    [9.5, 0.75],
-    [13.5, 0.75],
-    [15.5, 0.5],
-  ],
-  // And they drift slower as you zoom in, where ours kept one on-screen
-  // speed from zoom 8 (judged by eye against Windy: "way slower" by zoom
-  // 11 off Aljezur, slower still at its zoom 15 off Arrifana).
-  speedByZoom: [
-    [8.5, 1],
-    [11, 0.6],
-    [15, 0.45],
+  // Matched to Windy's waves by screenshot (see the notes above): one mark
+  // size from zoom 8 in; zoomed out 80% the size at full width, up to 2.5×
+  // as many, slower and with shorter trails; zoomed in, fewer and slower.
+  zoom: [
+    { at: 4, size: 0.8, width: 1, count: 2.5, speed: 0.29, smear: [1, 2] },
+    { at: 5, size: 0.8, width: 1, count: 2.5, speed: 0.39, smear: [1.2, 2.5] },
+    {
+      at: 5.5,
+      size: 0.8,
+      width: 1,
+      count: 2.37,
+      speed: 0.46,
+      smear: [1.35, 3],
+    },
+    { at: 6, size: 0.8, width: 1, count: 1.95, speed: 0.54, smear: [1.5, 3.5] },
+    {
+      at: 6.5,
+      size: 0.85,
+      width: 1,
+      count: 1.63,
+      speed: 0.63,
+      smear: [1.67, 3.67],
+    },
+    {
+      at: 7,
+      size: 0.9,
+      width: 1,
+      count: 1.37,
+      speed: 0.73,
+      smear: [1.83, 3.83],
+    },
+    { at: 7.5, size: 0.95, width: 1, count: 1.17, speed: 0.86, smear: [2, 4] },
+    { at: 8, size: 1, width: 1, count: 1, speed: 1, smear: [1.75, 4] },
+    { at: 8.5, size: 1, width: 1, count: 0.87, speed: 1, smear: [1.5, 4] },
+    { at: 9.5, size: 1, width: 1, count: 0.64, speed: 0.84, smear: [1.5, 4] },
+    { at: 11, size: 1, width: 1, count: 0.52, speed: 0.6, smear: [1.5, 4] },
+    { at: 13.5, size: 1, width: 1, count: 0.34, speed: 0.51, smear: [1.5, 4] },
+    { at: 14, size: 1, width: 1, count: 0.28, speed: 0.49, smear: [1.5, 4] },
+    { at: 15, size: 1, width: 1, count: 0.23, speed: 0.45, smear: [1.5, 4] },
+    { at: 15.5, size: 1, width: 1, count: 0.2, speed: 0.45, smear: [1.5, 4] },
   ],
 }
 

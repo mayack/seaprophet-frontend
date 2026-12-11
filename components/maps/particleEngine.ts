@@ -8,13 +8,7 @@ import {
 import { CrowdGrid } from './crowdGrid'
 import { GlobeCulling } from './globeCulling'
 import { layerBeforeId } from './mapLayerStack'
-import {
-  byZoom,
-  smearAtZoom,
-  zoomDensityFactor,
-  zoomSizeFactor,
-  zoomSpeedFactor,
-} from './particleZoom'
+import { zoomLook, type ZoomLook, type ZoomRow } from './particleZoom'
 
 /**
  * Windy-style animated particles, drawn with Canvas2D and shown through a GL
@@ -76,7 +70,7 @@ const ALPHA_LEVELS = 10
 const SIZE_CLASSES = 4
 // Target on-screen speed: a fresh ~8 m/s breeze moves ~1.4 px/frame at
 // coastal zooms. The geographic step per frame is derived from this against
-// the current meters-per-pixel, scaled down when zoomed out (particleZoom.ts).
+// the current meters-per-pixel, times the style's speed at this zoom.
 const TARGET_PX_PER_FRAME_AT_8MS = 1.4
 // Random tries to place a respawning particle somewhere the field allows
 // (e.g. on water) before giving up for this frame.
@@ -160,47 +154,8 @@ export interface ParticleStyle {
    * marks. Default 0.
    */
   angleJitterDeg?: number
-  /**
-   * False: on-screen speed stays the same at every zoom, as on Windy,
-   * instead of slowing down zoomed out (zoomSpeedFactor). Default true.
-   */
-  slowWhenZoomedOut?: boolean
-  /**
-   * How steeply the zoomed-out slowdown falls: speed halves every 1/slope
-   * zoom levels below zoom 8. Default 0.75 (≈35% at zoom 6).
-   */
-  zoomOutSpeedSlope?: number
-  /**
-   * Zoomed out, marks shrink (zoomSizeFactor) no further than this fraction
-   * of their zoom-8 size. Default no floor.
-   */
-  minZoomSize?: number
-  /**
-   * Zoomed in, marks grow (zoomSizeFactor) no further than this fraction of
-   * their zoom-8 size. Default no cap.
-   */
-  maxZoomSize?: number
-  /**
-   * True: line width doesn't shrink zoomed out with the rest of the mark
-   * (only grows zoomed in), so small marks stay solid strokes rather than
-   * thin wisps. Default false.
-   */
-  keepWidthZoomedOut?: boolean
-  /**
-   * Caps how many times more particles there are zoomed out than at zoom 8
-   * (zoomDensityFactor reaches ~4.6× at zoom 4). Default no cap.
-   */
-  maxZoomedOutDensity?: number
-  /**
-   * Multiplies the count by zoom: [zoom, factor] stops, ascending, linear
-   * between and held past either end. Default 1 everywhere.
-   */
-  densityByZoom?: [number, number][]
-  /**
-   * Multiplies the on-screen speed by zoom, on top of the zoomed-out
-   * slowdown: [zoom, factor] stops as densityByZoom. Default 1.
-   */
-  speedByZoom?: [number, number][]
+  /** How the marks change with zoom (see particleZoom.ts). */
+  zoom: readonly ZoomRow[]
   /**
    * Line width by the field's value instead of one width for all: `width0`
    * CSS px (at zoom size 1) at `value0` and below, `width1` at `value1` and
@@ -219,20 +174,16 @@ export interface ParticleStyle {
   }
   /**
    * Crests: smeared back along their travel, as Windy's waves are, into a
-   * soft brushed mark: the crest repeated every `stepPx` behind itself, up
-   * between a minimum and a maximum length set by zoom (`byZoom`: [zoom,
-   * minPx, maxPx] stops, highest zoom first, CSS px at zoom size 1, linear
-   * between and held past the ends), by its speed: none at `fromSpeed` CSS
-   * px/frame or slower up to the maximum from `fullSpeed` (both before the
-   * zoomed-out slowdown), never under the minimum. So fast long-period seas smear and slow
-   * short ones stay thin strokes, and the minimum can turn small seas from
-   * hairlines into stubby marks zoomed out, as on Windy. Fades from the
-   * leading edge to nothing at the back as (1 − t)^`fadePower`.
+   * soft brushed mark: the crest repeated every `stepPx` behind itself, as
+   * long as its speed sets between the zoom row's `smear` [min, max] (× the
+   * row's size): the minimum at `fromSpeed` CSS px/frame or slower, the
+   * maximum from `fullSpeed` (both before the row's speed factor). So fast
+   * long-period seas smear and slow short ones stay thin strokes. Fades
+   * from the leading edge to nothing at the back as (1 − t)^`fadePower`.
    */
   crestSmear?: {
     fromSpeed: number
     fullSpeed: number
-    byZoom: [number, number, number][]
     stepPx: number
     fadePower: number
   }
@@ -245,7 +196,7 @@ export interface ParticleStyle {
   overlay?: OverlayBlend
 }
 
-/** The wind look, and the default: ≈590 streaks on a 1440×900 viewport at zoom 8. */
+/** The look until a field sets its own: ≈590 streaks on a 1440×900 viewport at zoom 8. */
 const STREAK_STYLE: ParticleStyle = {
   shape: 'streak',
   // ≈1.8 px/frame at 8 m/s; with speedContrast, ≈0.6 at 4 m/s, ≈5 at 16.
@@ -259,6 +210,21 @@ const STREAK_STYLE: ParticleStyle = {
   maxLifeFrames: 3600,
   fadeInFrames: 8,
   fadeOutFrames: 15,
+  // Zoomed out: smaller, slower (halving every 1.3 zooms) and denser
+  // (as size^-3); zoomed in, larger up to zoom 10 and thinning to 14.
+  zoom: [
+    { at: 4, size: 0.6, width: 0.6, count: 4.63, speed: 0.13 },
+    { at: 4.5, size: 0.65, width: 0.65, count: 3.64, speed: 0.16 },
+    { at: 5, size: 0.7, width: 0.7, count: 2.92, speed: 0.21 },
+    { at: 5.5, size: 0.75, width: 0.75, count: 2.37, speed: 0.27 },
+    { at: 6, size: 0.8, width: 0.8, count: 1.95, speed: 0.35 },
+    { at: 6.5, size: 0.85, width: 0.85, count: 1.63, speed: 0.46 },
+    { at: 7, size: 0.9, width: 0.9, count: 1.37, speed: 0.59 },
+    { at: 7.5, size: 0.95, width: 0.95, count: 1.17, speed: 0.77 },
+    { at: 8, size: 1, width: 1, count: 1, speed: 1 },
+    { at: 10, size: 1.2, width: 1.2, count: 0.8, speed: 1 },
+    { at: 14, size: 1.2, width: 1.2, count: 0.4, speed: 1 },
+  ],
 }
 
 /** A field at one point: velocity (m/s east, north) and the colour value. */
@@ -382,10 +348,8 @@ export class ParticleEngine {
   // epoch are stale.
   private epoch = 0
   private moving = false
-  // This frame's particle size by zoom (zoomSizeFactor).
-  private zoomSize = 1
-  // This frame's on-screen speed factor by zoom (zoomSpeedFactor).
-  private zoomSpeed = 1
+  // This frame's row of the style's zoom table.
+  private look: ZoomLook = zoomLook(STREAK_STYLE.zoom, 8)
   private crowd = new CrowdGrid()
   private globe: GlobeCulling
   // Segment buffers per (colour, alpha level): x0,y0,x1,y1 runs.
@@ -558,17 +522,10 @@ export class ParticleEngine {
   }
 
   private particleTarget(): number {
-    const zoom = this.map.getZoom()
-    const density =
-      Math.min(
-        this.style.maxZoomedOutDensity ?? Infinity,
-        zoomDensityFactor(zoom)
-      ) * byZoom(this.style.densityByZoom, zoom)
+    const { count } = zoomLook(this.style.zoom, this.map.getZoom())
     return Math.min(
       MAX_PARTICLES,
-      Math.round(
-        (this.width * this.height * density) / this.style.pxPerParticle
-      )
+      Math.round((this.width * this.height * count) / this.style.pxPerParticle)
     )
   }
 
@@ -815,22 +772,12 @@ export class ParticleEngine {
     const metersPerPixel =
       (156543.03 * Math.cos((center.lat * Math.PI) / 180)) /
       Math.pow(2, this.map.getZoom())
+    const look = (this.look = zoomLook(this.style.zoom, this.map.getZoom()))
     // Seconds of advection per animation frame to hit the target speed.
-    this.zoomSize = Math.min(
-      this.style.maxZoomSize ?? Infinity,
-      Math.max(this.style.minZoomSize ?? 0, zoomSizeFactor(this.map.getZoom()))
-    )
-    // speedByZoom goes in here, not just into dt, so crest smears (measured
-    // against zoomSpeed) keep their length when a layer slows zoomed in.
-    const zoomSpeed = (this.zoomSpeed =
-      (this.style.slowWhenZoomedOut === false
-        ? 1
-        : zoomSpeedFactor(this.map.getZoom(), this.style.zoomOutSpeedSlope)) *
-      byZoom(this.style.speedByZoom, this.map.getZoom()))
     const dt =
       (TARGET_PX_PER_FRAME_AT_8MS *
         this.style.speedScale *
-        zoomSpeed *
+        look.speed *
         metersPerPixel) /
       8
 
@@ -850,9 +797,7 @@ export class ParticleEngine {
     }
 
     const perClass = this.buckets.length / this.sizeClasses()
-    const widthZoom = this.style.keepWidthZoomedOut
-      ? Math.max(1, this.zoomSize)
-      : this.zoomSize
+    const widthZoom = look.width
     // Butt caps on streaks: a tail is many short pieces at different alphas,
     // and round caps overlapping at each join beaded it.
     ctx.lineCap =
@@ -904,7 +849,7 @@ export class ParticleEngine {
         ? w.crestHalf0 +
           ((w.crestHalf1 - w.crestHalf0) * p.size) / (SIZE_CLASSES - 1)
         : (this.style.crestHalfPx ?? CREST_HALF_PX)
-    const half = base * p.lengthScale * this.zoomSize
+    const half = base * p.lengthScale * this.look.size
     // Perpendicular to the step (dx, dy), turned by the particle's tilt.
     const px = -p.dy / len
     const py = p.dx / len
@@ -916,13 +861,13 @@ export class ParticleEngine {
       this.queue(bucket, life, p.x - hx, p.y - hy, p.x + hx, p.y + hy)
       return
     }
-    // Measured before the zoomed-out slowdown, so a sea smears the same at
-    // every zoom (only zoomSize shrinks it, as the crest).
-    const speed = len / this.zoomSpeed
+    // Measured before the row's speed factor, so a sea smears the same at
+    // every zoom (only the row's smear and size change it).
+    const speed = len / this.look.speed
     const ramp = (speed - smear.fromSpeed) / (smear.fullSpeed - smear.fromSpeed)
-    const [minPx, maxPx] = smearAtZoom(smear.byZoom, this.map.getZoom())
+    const [minPx, maxPx] = this.look.smear
     const length =
-      Math.max(minPx, maxPx * Math.max(0, Math.min(1, ramp))) * this.zoomSize
+      Math.max(minPx, maxPx * Math.max(0, Math.min(1, ramp))) * this.look.size
     if (length < smear.stepPx) {
       this.queue(bucket, life, p.x - hx, p.y - hy, p.x + hx, p.y + hy)
       return
@@ -1010,12 +955,10 @@ export class ParticleEngine {
   /** How long a particle's tail is drawn, in CSS px. */
   private tailLength(p: Particle): number {
     const { tailFrames, tailMinPx = 0, tailMaxPx = Infinity } = this.style
-    if (!tailFrames) return STREAK_LENGTH_PX * this.zoomSize
+    const { size } = this.look
+    if (!tailFrames) return STREAK_LENGTH_PX * size
     const px = Math.hypot(p.dx, p.dy) * tailFrames
-    return Math.max(
-      tailMinPx * this.zoomSize,
-      Math.min(tailMaxPx * this.zoomSize, px)
-    )
+    return Math.max(tailMinPx * size, Math.min(tailMaxPx * size, px))
   }
 
   /**

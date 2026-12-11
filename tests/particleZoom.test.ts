@@ -1,79 +1,80 @@
 import { describe, expect, it } from 'vitest'
-import {
-  byZoom,
-  smearAtZoom,
-  zoomDensityFactor,
-  zoomSizeFactor,
-  zoomSpeedFactor,
-} from '@/components/maps/particleZoom'
+import { zoomLook, type ZoomRow } from '@/components/maps/particleZoom'
+import { createSwellField } from '@/components/maps/swellData'
+import { createWindField } from '@/components/maps/windData'
 
-describe('zoom curves', () => {
-  it('are all 1 at zoom 8', () => {
-    expect(zoomSizeFactor(8)).toBe(1)
-    expect(zoomDensityFactor(8)).toBe(1)
-    expect(zoomSpeedFactor(8)).toBe(1)
+const rows: ZoomRow[] = [
+  { at: 4, size: 0.8, width: 1, count: 2.5, speed: 0.3, smear: [1, 2] },
+  { at: 8, size: 1, width: 1, count: 1, speed: 1, smear: [2, 4] },
+  { at: 12, size: 1.2, width: 1.4, count: 0.5, speed: 0.6 },
+]
+
+describe('zoomLook', () => {
+  it('reads a row exactly at its zoom', () => {
+    expect(zoomLook(rows, 8)).toEqual({
+      size: 1,
+      width: 1,
+      count: 1,
+      speed: 1,
+      smear: [2, 4],
+    })
   })
 
-  it('size runs 0.6 (zoom 4 and out) to 1.2 (zoom 10 and in)', () => {
-    expect(zoomSizeFactor(2)).toBeCloseTo(0.6)
-    expect(zoomSizeFactor(4)).toBeCloseTo(0.6)
-    expect(zoomSizeFactor(6)).toBeCloseTo(0.8)
-    expect(zoomSizeFactor(9)).toBeCloseTo(1.1)
-    expect(zoomSizeFactor(10)).toBeCloseTo(1.2)
-    expect(zoomSizeFactor(16)).toBeCloseTo(1.2)
+  it('interpolates every value linearly between rows', () => {
+    const look = zoomLook(rows, 6)
+    expect(look.size).toBeCloseTo(0.9)
+    expect(look.count).toBeCloseTo(1.75)
+    expect(look.speed).toBeCloseTo(0.65)
+    expect(look.smear[0]).toBeCloseTo(1.5)
+    expect(look.smear[1]).toBeCloseTo(3)
   })
 
-  it('count grows as size^-3 zoomed out and thins to 0.4 by zoom 14', () => {
-    expect(zoomDensityFactor(4)).toBeCloseTo(Math.pow(0.6, -3))
-    expect(zoomDensityFactor(11)).toBeCloseTo(0.7)
-    expect(zoomDensityFactor(14)).toBeCloseTo(0.4)
-    expect(zoomDensityFactor(18)).toBeCloseTo(0.4)
+  it('holds the end rows past either end', () => {
+    expect(zoomLook(rows, 1)).toEqual(zoomLook(rows, 4))
+    expect(zoomLook(rows, 20)).toEqual(zoomLook(rows, 12))
   })
 
-  it('speed halves every 1/slope zooms below 8, floored at 0.1', () => {
-    expect(zoomSpeedFactor(12)).toBe(1)
-    expect(zoomSpeedFactor(6)).toBeCloseTo(Math.pow(2, -1.5))
-    expect(zoomSpeedFactor(6, 0.5)).toBeCloseTo(0.5)
-    expect(zoomSpeedFactor(0)).toBe(0.1)
-  })
-})
-
-describe('byZoom', () => {
-  const stops: [number, number][] = [
-    [8.5, 1],
-    [11, 0.6],
-    [15, 0.45],
-  ]
-
-  it('is 1 without stops', () => {
-    expect(byZoom(undefined, 10)).toBe(1)
-    expect(byZoom([], 10)).toBe(1)
-  })
-
-  it('holds the end values outside the stops and interpolates between', () => {
-    expect(byZoom(stops, 3)).toBe(1)
-    expect(byZoom(stops, 8.5)).toBe(1)
-    expect(byZoom(stops, 9.75)).toBeCloseTo(0.8)
-    expect(byZoom(stops, 11)).toBeCloseTo(0.6)
-    expect(byZoom(stops, 13)).toBeCloseTo(0.525)
-    expect(byZoom(stops, 20)).toBe(0.45)
+  it('reads a row without smear as no trail', () => {
+    expect(zoomLook(rows, 12).smear).toEqual([0, 0])
+    expect(zoomLook(rows, 10).smear).toEqual([1, 2])
   })
 })
 
-describe('smearAtZoom', () => {
-  // Highest zoom first, as crestSmear.byZoom is written.
-  const stops: [number, number, number][] = [
-    [8.5, 1.5, 4],
-    [6, 1.5, 3.5],
-    [4, 1, 2],
-  ]
+describe('layer zoom tables', () => {
+  const meta = {
+    width: 4,
+    height: 3,
+    lon0: -180,
+    lat0: 90,
+    step: 90,
+    times: [],
+    generatedAt: '',
+  }
+  const tables = {
+    swell: createSwellField(
+      {
+        ...meta,
+        bytesPerPoint: 4,
+        noData: 255,
+        heightMax: 15,
+        periodMax: 25.4,
+      },
+      null
+    ).style!.zoom,
+    wind: createWindField({ ...meta, uMin: -40, uMax: 40, vMin: -40, vMax: 40 })
+      .style!.zoom,
+  }
 
-  it('holds the end values outside the stops and interpolates between', () => {
-    expect(smearAtZoom(stops, 12)).toEqual([1.5, 4])
-    expect(smearAtZoom(stops, 8.5)).toEqual([1.5, 4])
-    const [min, max] = smearAtZoom(stops, 5)
-    expect(min).toBeCloseTo(1.25)
-    expect(max).toBeCloseTo(2.75)
-    expect(smearAtZoom(stops, 2)).toEqual([1, 2])
-  })
+  for (const [name, table] of Object.entries(tables)) {
+    it(`${name}: ascends, positive, and is the base look at zoom 8`, () => {
+      for (let i = 1; i < table.length; i++)
+        expect(table[i].at).toBeGreaterThan(table[i - 1].at)
+      for (const r of table) {
+        for (const v of [r.size, r.width, r.count, r.speed])
+          expect(v).toBeGreaterThan(0)
+      }
+      const at8 = zoomLook(table, 8)
+      expect([at8.size, at8.width, at8.count, at8.speed]).toEqual([1, 1, 1, 1])
+    })
+  }
 })

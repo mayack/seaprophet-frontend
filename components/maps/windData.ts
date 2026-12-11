@@ -1,4 +1,5 @@
 import { CONFIG } from '@/constants/config'
+import type { WindFieldMeta } from './fieldContract'
 import type { FieldFillStyle } from './fieldFill'
 import type { ColorStop, ParticleField, ParticleStyle } from './particleEngine'
 
@@ -9,25 +10,7 @@ import type { ColorStop, ParticleField, ParticleStyle } from './particleEngine'
  * carry long cache headers, so the CDN and the browser cache do the work.
  */
 
-export interface WindFieldMeta {
-  width: number
-  height: number
-  lon0: number
-  lat0: number
-  step: number
-  uMin: number
-  uMax: number
-  vMin: number
-  vMax: number
-  /**
-   * "planar": frames hold all of u, then all of v. Absent (an older polvo):
-   * interleaved u, v per point.
-   */
-  layout?: 'planar'
-  /** UTC ISO timestamps, one per 3-hourly frame. */
-  times: string[]
-  generatedAt: string
-}
+export type { WindFieldMeta } from './fieldContract'
 
 const base = (): string => CONFIG.api.urls.polvo
 
@@ -111,15 +94,11 @@ const WIND_COLOR_STOPS: ColorStop[] = [[0, 255, 255, 255, 1]]
 // Slow, bold, densely packed streaks, matched to Windy side by side. Each is
 // ~20 frames of its own motion, never under 10 px (so even a light breeze
 // reads as a streak, not a tick) and up to 28 px in a gale; on-screen speed
-// goes as speed^0.8 (≈0.35 px/frame at 4 m/s, 0.6 at 8 m/s, 1 at 16 m/s) and
-// stays the same at every zoom. Zoomed out the streaks get shorter but not
-// thinner, and up to 3× as many, so the continent view is a dense field of
-// short strokes, as on Windy, rather than sparse hairs or a fine fuzz.
-// Drawn in overlay, like swell: a lighter, whiter shade of the fill under
-// each (pale green on green, pale pink on red; ×1.35, then 26% toward white,
-// at most), not white paint, which sat on top of the map as chalk. Each a
-// little brighter or fainter than the next (opacityJitter), so the dense
-// field shimmers rather than reading as a combed sheet.
+// goes as speed^0.8 (≈0.35 px/frame at 4 m/s, 0.6 at 8 m/s, 1 at 16 m/s).
+// Drawn in overlay, like swell: a lighter shade of the fill under each
+// rather than white paint, each a little brighter or fainter than the next
+// (opacityJitter), so the dense field shimmers rather than reading as a
+// combed sheet.
 const WIND_STYLE: ParticleStyle = {
   shape: 'streak',
   speedScale: 0.43,
@@ -134,12 +113,24 @@ const WIND_STYLE: ParticleStyle = {
   tailMaxPx: 28,
   tailFadePower: 1.5,
   lineWidth: 2.2,
-  keepWidthZoomedOut: true,
-  minZoomSize: 0.75,
-  maxZoomedOutDensity: 3,
   opacityJitter: 0.4,
   overlay: { strength: 0.35, whiten: 0.26 },
-  slowWhenZoomedOut: false,
+  // One on-screen speed at every zoom, as Windy's. Zoomed out, tails
+  // shorten to 75% but keep their width, and there are up to 3× as many, so
+  // the continent view is a dense field of short strokes rather than sparse
+  // hairs; zoomed in, they grow to 1.2× by zoom 10 and thin out to 14.
+  zoom: [
+    { at: 4, size: 0.75, width: 1, count: 3, speed: 1 },
+    { at: 5, size: 0.75, width: 1, count: 2.92, speed: 1 },
+    { at: 5.5, size: 0.75, width: 1, count: 2.37, speed: 1 },
+    { at: 6, size: 0.8, width: 1, count: 1.95, speed: 1 },
+    { at: 6.5, size: 0.85, width: 1, count: 1.63, speed: 1 },
+    { at: 7, size: 0.9, width: 1, count: 1.37, speed: 1 },
+    { at: 7.5, size: 0.95, width: 1, count: 1.17, speed: 1 },
+    { at: 8, size: 1, width: 1, count: 1, speed: 1 },
+    { at: 10, size: 1.2, width: 1.2, count: 0.8, speed: 1 },
+    { at: 14, size: 1.2, width: 1.2, count: 0.4, speed: 1 },
+  ],
 }
 
 // Below this the air is dead (or a land grid point) and a particle would sit
