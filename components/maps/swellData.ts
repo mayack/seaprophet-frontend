@@ -129,9 +129,9 @@ const HEIGHT_SPEED_MAX = 1.8
 // at its zooms 9, 11 and 14, the long side along the crest in 95% of them;
 // ours, with a ≈4 px crest and a trail up to 6 px, came out as squares.
 // So crests run ≈4 px at 0.5 m up to ≈5.4 px from 2.5 m (× ±30% at random,
-// so they don't read as hatching), 1-1.4 px thick, each smeared back along
+// so they don't read as hatching), 1.3-1.7 px thick, each smeared back along
 // its travel by 1.5-2 px, up to 4 px for fast long-period seas, fading
-// gently back from a crisp leading edge (crestSmear; Atlantic drift
+// steeply back from a crisp leading edge (crestSmear; Atlantic drift
 // ≈0.22 px/frame, Alboran ≈0.10). Cut to 2.5 px, the trail faded out of
 // sight and the marks read as bare slashes. No blur: soft front
 // edges read as blurred. Windy's zoom is ≈0.34 above ours at the same view.
@@ -160,8 +160,8 @@ const SWELL_STYLE: ParticleStyle = {
   widthByValue: {
     value0: 0.5,
     value1: 2.5,
-    width0: 1,
-    width1: 1.4,
+    width0: 1.3,
+    width1: 1.7,
     crestHalf0: 2,
     crestHalf1: 2.7,
   },
@@ -178,8 +178,10 @@ const SWELL_STYLE: ParticleStyle = {
       [4, 1, 2],
     ],
     stepPx: 1,
-    // Gentle, so the trail reads as a block behind the crest, as Windy's.
-    fadePower: 0.8,
+    // Steep, so the trail runs from the crest's colour to transparent, as
+    // Windy's: the copies overlap (stepPx under the stroke width) and add up,
+    // so a flatter fade (0.6-0.8) filled in as a solid block.
+    fadePower: 2,
   },
   lengthJitter: 0.3,
   opacityJitter: 0.5,
@@ -193,9 +195,23 @@ const SWELL_STYLE: ParticleStyle = {
   keepWidthZoomedOut: true,
   maxZoomedOutDensity: 2.5,
   // Zoomed in, Windy's marks are ≈75% as many as ours were (Costa
-  // Vicentina, ≈105 vs 130 per 100k px at zoom 11, ≈66 vs 85 at 14); both
-  // thin out at the same rate past that.
-  zoomedInDensity: 0.75,
+  // Vicentina, ≈105 vs 130 per 100k px at zoom 11, ≈66 vs 85 at 14), and
+  // they keep thinning past 14 where zoomDensityFactor holds (Arrifana,
+  // ≈48 at Windy's 15 vs our ≈62 at ≈15.3).
+  densityByZoom: [
+    [8, 1],
+    [9.5, 0.75],
+    [13.5, 0.75],
+    [15.5, 0.5],
+  ],
+  // And they drift slower as you zoom in, where ours kept one on-screen
+  // speed from zoom 8 (judged by eye against Windy: "way slower" by zoom
+  // 11 off Aljezur, slower still at its zoom 15 off Arrifana).
+  speedByZoom: [
+    [8.5, 1],
+    [11, 0.6],
+    [15, 0.45],
+  ],
 }
 
 /**

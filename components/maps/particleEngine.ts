@@ -190,10 +190,15 @@ export interface ParticleStyle {
    */
   maxZoomedOutDensity?: number
   /**
-   * Multiplies the count zoomed in: 1 at zoom 8, easing to this by zoom 9.5
-   * and held from there. Default 1.
+   * Multiplies the count by zoom: [zoom, factor] stops, ascending, linear
+   * between and held past either end. Default 1 everywhere.
    */
-  zoomedInDensity?: number
+  densityByZoom?: [number, number][]
+  /**
+   * Multiplies the on-screen speed by zoom, on top of the zoomed-out
+   * slowdown: [zoom, factor] stops as densityByZoom. Default 1.
+   */
+  speedByZoom?: [number, number][]
   /**
    * Line width by the field's value instead of one width for all: `width0`
    * CSS px (at zoom size 1) at `value0` and below, `width1` at `value1` and
@@ -303,6 +308,20 @@ function bucketStyles(stops: ColorStop[]): string[] {
 }
 
 /** [minPx, maxPx] at `zoom` from [zoom, minPx, maxPx] stops, highest first. */
+/** A [zoom, factor] stops multiplier at `zoom` (1 without stops). */
+function byZoom(stops: [number, number][] | undefined, zoom: number): number {
+  if (!stops || stops.length === 0) return 1
+  if (zoom <= stops[0][0]) return stops[0][1]
+  for (let i = 1; i < stops.length; i++) {
+    const [z1, f1] = stops[i]
+    if (zoom <= z1) {
+      const [z0, f0] = stops[i - 1]
+      return f0 + ((f1 - f0) * (zoom - z0)) / (z1 - z0)
+    }
+  }
+  return stops[stops.length - 1][1]
+}
+
 function smearAtZoom(
   stops: [number, number, number][],
   zoom: number
@@ -571,13 +590,11 @@ export class ParticleEngine {
 
   private particleTarget(): number {
     const zoom = this.map.getZoom()
-    const zoomedIn = Math.min(1, Math.max(0, (zoom - 8) / 1.5))
     const density =
       Math.min(
         this.style.maxZoomedOutDensity ?? Infinity,
         zoomDensityFactor(zoom)
-      ) *
-      (1 - (1 - (this.style.zoomedInDensity ?? 1)) * zoomedIn)
+      ) * byZoom(this.style.densityByZoom, zoom)
     return Math.min(
       MAX_PARTICLES,
       Math.round(
@@ -834,10 +851,13 @@ export class ParticleEngine {
       this.style.maxZoomSize ?? Infinity,
       Math.max(this.style.minZoomSize ?? 0, zoomSizeFactor(this.map.getZoom()))
     )
+    // speedByZoom goes in here, not just into dt, so crest smears (measured
+    // against zoomSpeed) keep their length when a layer slows zoomed in.
     const zoomSpeed = (this.zoomSpeed =
-      this.style.slowWhenZoomedOut === false
+      (this.style.slowWhenZoomedOut === false
         ? 1
-        : zoomSpeedFactor(this.map.getZoom(), this.style.zoomOutSpeedSlope))
+        : zoomSpeedFactor(this.map.getZoom(), this.style.zoomOutSpeedSlope)) *
+      byZoom(this.style.speedByZoom, this.map.getZoom()))
     const dt =
       (TARGET_PX_PER_FRAME_AT_8MS *
         this.style.speedScale *
