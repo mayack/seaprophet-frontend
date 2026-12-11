@@ -202,8 +202,8 @@ export function MapNavigator({
   const barLayerButton = MAP_LAYERS.find((b) => b.layer === barLayer)
 
   // Just above whatever covers the bottom of the map — the spot cards, or
-  // the spot sheet while a spot is open: where the legend sits, with the
-  // layers bar over it on phones (at the top from sm up).
+  // the spot sheet while a spot is open: where the layers bar sits on
+  // phones, and the legend on tablets while the cards are away.
   const [carouselHeight, setCarouselHeight] = useState(0)
   // From sm up the bar sits at the top, clear of the search button and the
   // top-right buttons, which vary with sign-in: measure them.
@@ -465,17 +465,16 @@ export function MapNavigator({
 
         {/* Layers bar: the active layer's timeline, shown while a layer is
             on (picked with the Wind / Swell toggles in the toolbar). From
-            sm up it floats centred at the top, level with the search
+            sm up it's a pill floating at the top, level with the search
             button; on phones it spans the width at the bottom, just above
-            the spot cards or sheet. shadcn Card, so it shares the
-            elevated buttons' surface (bg-card = bg-popover) and ring. */}
+            the spot cards or sheet, with the layer's colour scale inside
+            it under the timeline. shadcn Card, so it shares the elevated
+            buttons' surface (bg-card = bg-popover) and ring. */}
         <Card
           inert={!showLayersBar}
           style={
             {
-              height: LAYOUT.topBarPx,
-              // Phones: over the legend, which sits just above the cards.
-              '--layers-bar-bottom': `${layersBarBottomPx + LAYOUT.legendPx + LAYOUT.legendGapPx}px`,
+              '--layers-bar-bottom': `${layersBarBottomPx}px`,
               // Clear of the search button and the top-right buttons.
               '--layers-bar-left': `${LAYOUT.edgePx + LAYOUT.controlPx + LAYOUT.topBarGapPx}px`,
               '--layers-bar-right': `${LAYOUT.edgePx + topRightPx + LAYOUT.topBarGapPx}px`,
@@ -485,7 +484,9 @@ export function MapNavigator({
             } as React.CSSProperties
           }
           className={cn(
-            'absolute z-10 flex-row items-center gap-2 overflow-visible rounded-full px-1 py-0 shadow-sm transition-[opacity,translate,bottom] duration-200 ease-out motion-reduce:transition-none',
+            // Radius half the timeline row's height, so the row's ends are
+            // round as the pill's; the legend, inset by 8px, nests inside.
+            'absolute z-10 gap-0 overflow-visible rounded-[20px] py-0 shadow-sm transition-[opacity,translate,bottom] duration-200 ease-out motion-reduce:transition-none',
             // Phones: across the width (up to max-w-sm, centred), just above
             // the spot cards / sheet.
             'inset-x-4 bottom-(--layers-bar-bottom) mx-auto max-w-sm',
@@ -498,42 +499,55 @@ export function MapNavigator({
               'pointer-events-none translate-y-2 opacity-0 sm:-translate-y-2'
           )}
         >
-          <div className="flex min-w-0 flex-1 justify-center">
-            {/* Forecast timeline for the active layer — frames from polvo,
+          <div
+            style={{ height: LAYOUT.topBarPx }}
+            className="flex items-center gap-2 px-1"
+          >
+            <div className="flex min-w-0 flex-1 justify-center">
+              {/* Forecast timeline for the active layer — frames from polvo,
               refreshed with the forecast prewarm (wind 3-hourly ECMWF, swell
               6-hourly MFWAM). */}
-            {!isEditing && (
-              <WindTimeline
-                layerLabel={barLayerButton?.label ?? 'Layer'}
-                isPlaying={isPlaying}
-                togglePlay={togglePlay}
-                bandIndex={bandIndex}
-                bandCount={bandCount}
-                minBandIndex={minBandIndex}
-                setBandIndex={setBandIndex}
-                bandTime={bandTime}
-                bandTimes={bandTimes}
-              />
-            )}
+              {!isEditing && (
+                <WindTimeline
+                  layerLabel={barLayerButton?.label ?? 'Layer'}
+                  isPlaying={isPlaying}
+                  togglePlay={togglePlay}
+                  bandIndex={bandIndex}
+                  bandCount={bandCount}
+                  minBandIndex={minBandIndex}
+                  setBandIndex={setBandIndex}
+                  bandTime={bandTime}
+                  bandTimes={bandTimes}
+                />
+              )}
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-circle-sm"
+              onClick={() => setActiveLayer(null)}
+              aria-label="Close layers"
+              className="shrink-0"
+            >
+              <X />
+            </Button>
           </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-circle-sm"
-            onClick={() => setActiveLayer(null)}
-            aria-label="Close layers"
-            className="shrink-0"
-          >
-            <X />
-          </Button>
+          {/* Phones: the colour scale, under the timeline. From sm up it
+              stands apart (below). barLayer, so it stays while the bar
+              fades out. */}
+          {barLayer && !isEditing && (
+            <LayerLegend
+              layer={barLayer}
+              className="mx-2 mb-2 w-auto shadow-none sm:hidden"
+            />
+          )}
         </Card>
 
-        {/* The active layer's colour scale: on phones centred just above
-            the spot cards or sheet, under the layers bar. From sm up (the bar at the
-            top) it sits in the spot cards' arrow row, level with the arrows
-            (see legendInCarousel); while the cards are away, at the bottom
-            left: above the spot sheet on tablets, in the corner on
-            desktop. */}
+        {/* The active layer's colour scale from sm up (on phones it's in
+            the layers bar). It sits in the spot cards' arrow row, level
+            with the arrows (see legendInCarousel); while the cards are
+            away, at the bottom left: above the spot sheet on tablets, in
+            the corner on desktop. */}
         {activeLayer && !isEditing && (
           <LayerLegend
             layer={activeLayer}
@@ -543,8 +557,7 @@ export function MapNavigator({
               } as React.CSSProperties
             }
             className={cn(
-              // Phones: centred under the bar; from sm up, at the left.
-              'pointer-events-none absolute bottom-(--legend-bottom) left-1/2 z-10 -translate-x-1/2 sm:left-4 sm:translate-x-0 lg:bottom-4',
+              'pointer-events-none absolute bottom-(--legend-bottom) left-4 z-10 hidden sm:flex lg:bottom-4',
               legendInCarousel && 'sm:hidden'
             )}
           />
