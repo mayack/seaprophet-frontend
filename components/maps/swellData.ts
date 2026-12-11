@@ -109,20 +109,19 @@ const HEIGHT_SPEED_REF_M = 1.5
 const HEIGHT_SPEED_MIN = 0.35
 const HEIGHT_SPEED_MAX = 1.8
 
-// Short crest marks across the direction of travel, as Windy's (Gulf of
-// Cadiz, sea from 296°: a steep "/"), thin, a bit longer and bolder over big
-// seas (≈4 × 1 px at 0.5 m up to ≈5 × 1.4 px from 2.5 m), each ±30% at
-// random so they don't read as hatching. As on Windy, fast long-period seas
-// smear each crest back along its travel into a striped mark fading back
-// from a crisp leading edge, up to ≈5 px (crestSmear; Atlantic drift
-// ≈0.22 px/frame), while slow short-period ones stay thin strokes (Alboran
-// ≈0.10 px/frame). Zoomed out (by zoom 7.5), as on Windy, every crest gets
-// at least a 2 px smear and the fastest up to 4.5 px, so small seas read as
-// stubby marks rather than hairlines; further out, from zoom 6, trails
-// shorten again, to 3.5 px by zoom 5. No blur: soft front edges read as
-// blurred. Measured against Windy's canvas at the same views (Windy's zoom
-// is ≈0.34 above ours). They're spread a little apart (one per 420 px²),
-// leaving Windy's gaps.
+// Short crest marks across the direction of travel, as Windy's: strokes
+// along the crest with only a short trail behind. Measured off the Alentejo
+// (a 1.5 m, 10 s sea from 305°), Windy's marks are ≈8.5 x 5.5 screenshot px
+// at its zooms 9, 11 and 14, the long side along the crest in 95% of them;
+// ours, with a ≈4 px crest and a trail up to 6 px, came out as squares.
+// So crests run ≈4 px at 0.5 m up to ≈5.4 px from 2.5 m (× ±30% at random,
+// so they don't read as hatching), 1-1.4 px thick, each smeared back along
+// its travel by 1.5-2 px, up to 4 px for fast long-period seas, fading
+// gently back from a crisp leading edge (crestSmear; Atlantic drift
+// ≈0.22 px/frame, Alboran ≈0.10). Cut to 2.5 px, the trail faded out of
+// sight and the marks read as bare slashes. No blur: soft front
+// edges read as blurred. Windy's zoom is ≈0.34 above ours at the same view.
+// They're spread a little apart (one per 420 px²), leaving Windy's gaps.
 // Drawn in overlay: a lighter, whiter shade of the fill under each (pale
 // blue on blue, pale pink on magenta; ×1.5, then 42% toward white, at most),
 // not white paint, each a little brighter or fainter than the next
@@ -149,23 +148,24 @@ const SWELL_STYLE: ParticleStyle = {
     value1: 2.5,
     width0: 1,
     width1: 1.4,
-    crestHalf0: 1.8,
-    crestHalf1: 2.4,
+    crestHalf0: 2,
+    crestHalf1: 2.7,
   },
   crestSmear: {
     fromSpeed: 0.12,
     fullSpeed: 0.24,
-    // [zoom, minPx, maxPx]: no minimum from 8.5 in; zoomed out, stubby
-    // marks at least, and the longest trails shortening further below 6.
+    // [zoom, minPx, maxPx]: a short trail on every crest, as Windy's (a
+    // longer one for fast seas), shortening further below 6.
     byZoom: [
-      [8.5, 0, 5],
-      [7.5, 2, 4.5],
-      [6, 2, 4.5],
-      [5, 1.5, 3.5],
-      [4, 1.2, 3],
+      [8.5, 1.5, 4],
+      [7.5, 2, 4],
+      [6, 1.5, 3.5],
+      [5, 1.2, 2.5],
+      [4, 1, 2],
     ],
     stepPx: 1,
-    fadePower: 1.2,
+    // Gentle, so the trail reads as a block behind the crest, as Windy's.
+    fadePower: 0.8,
   },
   lengthJitter: 0.3,
   opacityJitter: 0.5,
@@ -173,6 +173,9 @@ const SWELL_STYLE: ParticleStyle = {
   slowWhenZoomedOut: true,
   zoomOutSpeedSlope: 0.45,
   minZoomSize: 0.8,
+  // Windy's marks keep one size zoomed in (≈8.5 × 5.5 screenshot px at its
+  // zooms 9, 11 and 14); grown 1.2× they read as blocks.
+  maxZoomSize: 1,
   keepWidthZoomedOut: true,
   maxZoomedOutDensity: 2.5,
   // Zoomed in, Windy's marks are ≈75% as many as ours were (Costa

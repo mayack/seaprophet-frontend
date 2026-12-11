@@ -174,6 +174,11 @@ export interface ParticleStyle {
    */
   minZoomSize?: number
   /**
+   * Zoomed in, marks grow (zoomSizeFactor) no further than this fraction of
+   * their zoom-8 size. Default no cap.
+   */
+  maxZoomSize?: number
+  /**
    * True: line width doesn't shrink zoomed out with the rest of the mark
    * (only grows zoomed in), so small marks stay solid strokes rather than
    * thin wisps. Default false.
@@ -825,9 +830,9 @@ export class ParticleEngine {
       (156543.03 * Math.cos((center.lat * Math.PI) / 180)) /
       Math.pow(2, this.map.getZoom())
     // Seconds of advection per animation frame to hit the target speed.
-    this.zoomSize = Math.max(
-      this.style.minZoomSize ?? 0,
-      zoomSizeFactor(this.map.getZoom())
+    this.zoomSize = Math.min(
+      this.style.maxZoomSize ?? Infinity,
+      Math.max(this.style.minZoomSize ?? 0, zoomSizeFactor(this.map.getZoom()))
     )
     const zoomSpeed = (this.zoomSpeed =
       this.style.slowWhenZoomedOut === false
