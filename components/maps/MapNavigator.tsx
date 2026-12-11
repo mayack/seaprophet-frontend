@@ -205,8 +205,9 @@ export function MapNavigator({
   if (activeLayer && activeLayer !== barLayer) setBarLayer(activeLayer)
   const barLayerButton = MAP_LAYERS.find((b) => b.layer === barLayer)
 
-  // Mobile: the layers bar sits just above whatever covers the bottom of the
-  // map — the spot cards, or the spot sheet while a spot is open.
+  // Phones: the layers bar sits just above whatever covers the bottom of the
+  // map — the spot cards, or the spot sheet while a spot is open. (Tablets:
+  // the legend does, with the bar at the top.)
   const [carouselHeight, setCarouselHeight] = useState(0)
   // Until the sheet reports its height (just after a spot opens, or as it
   // closes), stay on the cards' height rather than dropping to 0 — so the bar
@@ -454,10 +455,10 @@ export function MapNavigator({
         {homeSpotOverlay}
 
         {/* Layers bar: the active layer's timeline, shown while a layer is
-            on (picked with the Wind / Swell toggles in the toolbar). On
-            desktop it floats centred at the top, level with the search
-            button; on phones and tablets it spans the width at the bottom,
-            just above the spot cards or sheet. shadcn Card, so it shares the
+            on (picked with the Wind / Swell toggles in the toolbar). From
+            sm up it floats centred at the top, level with the search
+            button; on phones it spans the width at the bottom, just above
+            the spot cards or sheet. shadcn Card, so it shares the
             elevated buttons' surface (bg-card = bg-popover) and ring. */}
         <Card
           inert={!showLayersBar}
@@ -469,13 +470,15 @@ export function MapNavigator({
           }
           className={cn(
             'absolute z-10 flex-row items-center gap-2 overflow-visible rounded-full px-1 py-0 shadow-sm transition-[opacity,translate,bottom] duration-200 ease-out motion-reduce:transition-none',
-            // Mobile: full width, just above the spot cards / sheet.
+            // Phones: full width, just above the spot cards / sheet.
             'inset-x-4 bottom-(--layers-bar-bottom)',
-            // Desktop: centred at the search button's level, between the
-            // toolbar and the avatar, so nothing has to move for it.
-            'lg:top-4 lg:right-auto lg:bottom-auto lg:left-1/2 lg:w-[min(36rem,calc(100%-14rem))] lg:-translate-x-1/2',
+            // sm and up: centred at the search button's level, between the
+            // toolbar and the top-right buttons (152 px with their margin;
+            // 20rem keeps 8 px clear of them on each side), so nothing has
+            // to move for it.
+            'sm:top-4 sm:right-auto sm:bottom-auto sm:left-1/2 sm:w-[min(36rem,calc(100%-20rem))] sm:-translate-x-1/2',
             !showLayersBar &&
-              'pointer-events-none translate-y-2 opacity-0 lg:-translate-y-2'
+              'pointer-events-none translate-y-2 opacity-0 sm:-translate-y-2'
           )}
         >
           {/* Which layer the timeline is playing, same icon as its toggle;
@@ -519,19 +522,21 @@ export function MapNavigator({
 
         {/* The active layer's colour scale: above the layers bar on phones,
             clear of the timeline tooltip that overhangs the bar's top there.
-            Wherever the spot cards show their arrow row (sm and up) it sits
-            in that row, level with the arrows (see legendInCarousel); on
-            desktop, at the bottom left while the cards are away. */}
+            From sm up (the bar at the top) it sits in the spot cards' arrow
+            row, level with the arrows (see legendInCarousel); while the
+            cards are away, at the bottom left: above the spot sheet on
+            tablets, in the corner on desktop. */}
         {activeLayer && !isEditing && (
           <LayerLegend
             layer={activeLayer}
             style={
               {
                 '--legend-bottom': `${layersBarBottomPx + LAYOUT.topBarPx + LAYOUT.timelineTooltipOverhangPx + LAYOUT.topBarGapPx / 2}px`,
+                '--legend-bottom-sm': `${layersBarBottomPx}px`,
               } as React.CSSProperties
             }
             className={cn(
-              'pointer-events-none absolute bottom-(--legend-bottom) left-4 z-10 lg:bottom-4',
+              'pointer-events-none absolute bottom-(--legend-bottom) left-4 z-10 sm:bottom-(--legend-bottom-sm) lg:bottom-4',
               legendInCarousel && 'sm:hidden'
             )}
           />
