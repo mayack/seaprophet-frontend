@@ -517,7 +517,8 @@ export function MapNavigator({
           </Button>
         </Card>
 
-        {/* The active layer's colour scale: above the layers bar on phones.
+        {/* The active layer's colour scale: above the layers bar on phones,
+            clear of the timeline tooltip that overhangs the bar's top there.
             On desktop it sits in the spot cards' arrow row, level with the
             arrows (see legendInCarousel), or at the bottom left while the
             cards are away. */}
@@ -526,7 +527,7 @@ export function MapNavigator({
             layer={activeLayer}
             style={
               {
-                '--legend-bottom': `${layersBarBottomPx + LAYOUT.topBarPx + LAYOUT.topBarGapPx}px`,
+                '--legend-bottom': `${layersBarBottomPx + LAYOUT.topBarPx + LAYOUT.timelineTooltipOverhangPx + LAYOUT.topBarGapPx / 2}px`,
               } as React.CSSProperties
             }
             className={cn(

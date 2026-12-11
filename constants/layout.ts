@@ -8,4 +8,11 @@ export const LAYOUT = {
   topBarPx: 40,
   /** Gap between the bar and what it sits next to (px). */
   topBarGapPx: 12,
+  /**
+   * How far the timeline's time tooltip overhangs the top of the bar on
+   * mobile (px): the thumb's tooltip is 23px tall and its bottom sits 6px
+   * inside the 40px bar (12px thumb centred, 9px gap), so 17px pokes out.
+   * Anything stacked above the bar clears this as well as a gap.
+   */
+  timelineTooltipOverhangPx: 17,
 } as const
