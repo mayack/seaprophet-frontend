@@ -175,6 +175,10 @@ const SWELL_STYLE: ParticleStyle = {
   minZoomSize: 0.8,
   keepWidthZoomedOut: true,
   maxZoomedOutDensity: 2.5,
+  // Zoomed in, Windy's marks are ≈75% as many as ours were (Costa
+  // Vicentina, ≈105 vs 130 per 100k px at zoom 11, ≈66 vs 85 at 14); both
+  // thin out at the same rate past that.
+  zoomedInDensity: 0.75,
 }
 
 /**

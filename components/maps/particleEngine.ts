@@ -185,6 +185,11 @@ export interface ParticleStyle {
    */
   maxZoomedOutDensity?: number
   /**
+   * Multiplies the count zoomed in: 1 at zoom 8, easing to this by zoom 9.5
+   * and held from there. Default 1.
+   */
+  zoomedInDensity?: number
+  /**
    * Line width by the field's value instead of one width for all: `width0`
    * CSS px (at zoom size 1) at `value0` and below, `width1` at `value1` and
    * above, in SIZE_CLASSES steps between. Bigger waves, bolder marks. With
@@ -560,10 +565,14 @@ export class ParticleEngine {
   }
 
   private particleTarget(): number {
-    const density = Math.min(
-      this.style.maxZoomedOutDensity ?? Infinity,
-      zoomDensityFactor(this.map.getZoom())
-    )
+    const zoom = this.map.getZoom()
+    const zoomedIn = Math.min(1, Math.max(0, (zoom - 8) / 1.5))
+    const density =
+      Math.min(
+        this.style.maxZoomedOutDensity ?? Infinity,
+        zoomDensityFactor(zoom)
+      ) *
+      (1 - (1 - (this.style.zoomedInDensity ?? 1)) * zoomedIn)
     return Math.min(
       MAX_PARTICLES,
       Math.round(
