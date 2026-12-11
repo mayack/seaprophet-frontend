@@ -27,10 +27,13 @@ export function useMapTheme(styleMode: MapStyleMode = 'default'): {
   mapStyle: string
   isThemeReady: boolean
 } {
-  const { resolvedTheme } = useTheme()
+  // A forced theme (useForcedTheme, e.g. dark under the wind layer) wins;
+  // next-themes' resolvedTheme alone doesn't reflect it.
+  const { resolvedTheme, forcedTheme } = useTheme()
+  const theme = forcedTheme ?? resolvedTheme
 
-  const isThemeReady = resolvedTheme !== undefined
-  const isDark = resolvedTheme === 'dark'
+  const isThemeReady = theme !== undefined
+  const isDark = theme === 'dark'
   const mapStyle = getMapStyle(isDark, styleMode)
 
   return { isDark, mapStyle, isThemeReady }

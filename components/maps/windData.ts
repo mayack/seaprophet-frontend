@@ -1,5 +1,6 @@
 import { CONFIG } from '@/constants/config'
-import type { ColorStop, ParticleField } from './particleEngine'
+import type { FieldFillStyle } from './fieldFill'
+import type { ColorStop, ParticleField, ParticleStyle } from './particleEngine'
 
 /**
  * Client for polvo's wind-field endpoints (see polvo windFieldService).
@@ -27,7 +28,9 @@ const base = (): string => CONFIG.api.urls.polvo
 
 export async function fetchWindMeta(): Promise<WindFieldMeta | null> {
   try {
-    const res = await fetch(`${base()}/api/wind/meta`)
+    // Always checked with the server (a cheap 304 when unchanged): the meta
+    // names the field's build, and a stale one would point at stale frames.
+    const res = await fetch(`${base()}/api/wind/meta`, { cache: 'no-cache' })
     if (!res.ok) return null
     const body = (await res.json()) as { data?: WindFieldMeta }
     return body.data ?? null
@@ -36,11 +39,19 @@ export async function fetchWindMeta(): Promise<WindFieldMeta | null> {
   }
 }
 
+/**
+ * One frame of the field build named by `version` (the meta's generatedAt).
+ * The version goes in the URL: frames are cached for hours, and a rebuild
+ * both changes the data and shifts which time each index holds.
+ */
 export async function fetchWindFrame(
-  index: number
+  index: number,
+  version: string
 ): Promise<Uint8Array | null> {
   try {
-    const res = await fetch(`${base()}/api/wind/frame/${index}`)
+    const res = await fetch(
+      `${base()}/api/wind/frame/${index}?v=${encodeURIComponent(version)}`
+    )
     if (!res.ok) return null
     return new Uint8Array(await res.arrayBuffer())
   } catch {
@@ -48,29 +59,82 @@ export async function fetchWindFrame(
   }
 }
 
-// Particle colour by wind speed (m/s).
-const WIND_COLOR_STOPS: ColorStop[] = [
-  // The swell layer's coding (swellData.ts), in brighter hues so thin lines
-  // read on any map: green for light wind up to ~10 kt, yellow by ~16 kt,
-  // warming through orange to red for strong wind.
-  [0, 90, 200, 110, 0.85],
-  [5, 90, 200, 110, 0.9],
-  [8, 250, 210, 60, 0.95],
-  [15, 230, 60, 50, 1],
-  [22, 180, 30, 40, 1],
-]
+// The ground is coloured by wind speed (m/s), as on Windy: blue-violet for
+// calm, teal by ~10 kt, green through ~20 kt, ochre and brown towards
+// 30 kt, then crimson, magenta and violet for gales. Painted over land and
+// sea alike (see fieldFill.ts), under the labels.
+export const WIND_FILL: FieldFillStyle = {
+  // Opaque, so no basemap shows through to tint it.
+  opacity: 1,
+  clipToWater: false,
+  // Over the roads, with only a fine dark coastline traced on top.
+  slot: 'middle',
+  coastline: { color: 'rgba(20, 24, 40, 0.5)', width: 1.4 },
+  // White place names with a faint, soft shadow, as on Windy.
+  placeLabels: {
+    color: 'rgba(255, 255, 255, 0.95)',
+    haloColor: 'rgba(0, 0, 0, 0.35)',
+    haloBlur: 1,
+  },
+  colorStops: [
+    [0, 98, 113, 183],
+    [1, 57, 97, 159],
+    [3, 74, 148, 169],
+    [5, 77, 141, 123],
+    [7, 83, 165, 83],
+    [9, 53, 159, 53],
+    [11, 167, 157, 81],
+    [13, 159, 127, 58],
+    [15, 161, 108, 92],
+    [17, 129, 58, 78],
+    [19, 175, 80, 136],
+    [21, 117, 74, 147],
+    [24, 109, 97, 163],
+    [27, 68, 105, 141],
+    [29, 92, 144, 152],
+    [36, 125, 68, 165],
+    [46, 231, 215, 215],
+  ],
+}
 
-// The same ramp for the light map: the bright green and yellow wash out on
-// its grey water and pale land. Fully saturated and opaque instead, at
-// about the same lightness, so they stand out by colour, not by darkness;
-// the reds too, brighter than the dark map's.
-const WIND_LIGHT_COLOR_STOPS: ColorStop[] = [
-  [0, 10, 185, 75, 1],
-  [5, 10, 185, 75, 1],
-  [8, 255, 165, 0, 1],
-  [15, 255, 40, 30, 1],
-  [22, 235, 0, 55, 1],
-]
+// Trails at full strength everywhere, blended into the fill (WIND_STYLE's
+// overlay), as swell's marks are: the fill carries the speed, the trails the
+// direction and the motion.
+const WIND_COLOR_STOPS: ColorStop[] = [[0, 255, 255, 255, 1]]
+
+// Slow, bold, densely packed streaks, matched to Windy side by side. Each is
+// ~20 frames of its own motion, never under 10 px (so even a light breeze
+// reads as a streak, not a tick) and up to 28 px in a gale; on-screen speed
+// goes as speed^0.8 (≈0.35 px/frame at 4 m/s, 0.6 at 8 m/s, 1 at 16 m/s) and
+// stays the same at every zoom. Zoomed out the streaks get shorter but not
+// thinner, and up to 3× as many, so the continent view is a dense field of
+// short strokes, as on Windy, rather than sparse hairs or a fine fuzz.
+// Drawn in overlay, like swell: a lighter, whiter shade of the fill under
+// each (pale green on green, pale pink on red; ×1.35, then 26% toward white,
+// at most), not white paint, which sat on top of the map as chalk. Each a
+// little brighter or fainter than the next (opacityJitter), so the dense
+// field shimmers rather than reading as a combed sheet.
+const WIND_STYLE: ParticleStyle = {
+  shape: 'streak',
+  speedScale: 0.43,
+  speedContrast: 0.8,
+  pxPerParticle: 1200,
+  minLifeFrames: 1800,
+  maxLifeFrames: 3600,
+  fadeInFrames: 20,
+  fadeOutFrames: 20,
+  tailFrames: 20,
+  tailMinPx: 10,
+  tailMaxPx: 28,
+  tailFadePower: 1.5,
+  lineWidth: 2.2,
+  keepWidthZoomedOut: true,
+  minZoomSize: 0.75,
+  maxZoomedOutDensity: 3,
+  opacityJitter: 0.4,
+  overlay: { strength: 0.35, whiten: 0.26 },
+  slowWhenZoomedOut: false,
+}
 
 // Below this the air is dead (or a land grid point) and a particle would sit
 // still forever, so it respawns. Kept very low on purpose: the source field is
@@ -78,44 +142,66 @@ const WIND_LIGHT_COLOR_STOPS: ColorStop[] = [
 // corner of Biscay used to render as blank ocean with a hard edge at the coast.
 const DEAD_AIR_MS = 0.05
 
-/** The wind field for the particle engine: bilinear u,v (m/s), coloured by speed. */
+/** Cubic B-spline weights for the four samples around fraction t. */
+function cubicWeights(t: number, out: Float64Array): void {
+  const t2 = t * t
+  const t3 = t2 * t
+  const s = 1 - t
+  out[0] = (s * s * s) / 6
+  out[1] = (3 * t3 - 6 * t2 + 4) / 6
+  out[2] = (-3 * t3 + 3 * t2 + 3 * t + 1) / 6
+  out[3] = t3 / 6
+}
+
+/**
+ * The wind field for the particle engine and its fill: u,v (m/s) coloured
+ * by speed. Interpolated with a cubic B-spline, which is smooth through
+ * curvature (C2) and doesn't pass exactly through the grid points. The grid
+ * is 1°: bilinear and then Catmull-Rom both left the fill's colour bands
+ * kinked along the grid lines, a visible mesh when zoomed in, where Windy's
+ * (on a much finer grid) flow organically. The B-spline's slight smoothing
+ * is far below what the 1° data can resolve anyway.
+ */
 export function createWindField(meta: WindFieldMeta): ParticleField {
-  const dq = (b: number, min: number, max: number): number =>
-    min + (b / 255) * (max - min)
+  const uScale = (meta.uMax - meta.uMin) / 255
+  const vScale = (meta.vMax - meta.vMin) / 255
+  const wx = new Float64Array(4)
+  const wy = new Float64Array(4)
 
   return {
+    style: WIND_STYLE,
+    fill: WIND_FILL,
     colorStops: WIND_COLOR_STOPS,
-    lightColorStops: WIND_LIGHT_COLOR_STOPS,
     minSpeed: DEAD_AIR_MS,
     sample(frame, lon, lat) {
       // Wrap longitude into grid space; clamp latitude.
-      let x = (((lon - meta.lon0) % 360) + 360) % 360
-      let y = (meta.lat0 - lat) / meta.step
-      x /= meta.step
-      y = Math.max(0, Math.min(meta.height - 1.001, y))
+      const x = ((((lon - meta.lon0) % 360) + 360) % 360) / meta.step
+      const y = Math.max(
+        0,
+        Math.min(meta.height - 1.001, (meta.lat0 - lat) / meta.step)
+      )
       const x0 = Math.floor(x)
       const y0 = Math.floor(y)
-      const fx = x - x0
-      const fy = y - y0
-      const x1 = (x0 + 1) % meta.width
-      const y1 = Math.min(y0 + 1, meta.height - 1)
-      const at = (col: number, row: number): [number, number] => {
-        const p = (row * meta.width + col) * 2
-        return [
-          dq(frame[p], meta.uMin, meta.uMax),
-          dq(frame[p + 1], meta.vMin, meta.vMax),
-        ]
+      cubicWeights(x - x0, wx)
+      cubicWeights(y - y0, wy)
+      let u = 0
+      let v = 0
+      for (let j = 0; j < 4; j++) {
+        const row = Math.max(0, Math.min(meta.height - 1, y0 - 1 + j))
+        let ru = 0
+        let rv = 0
+        for (let i = 0; i < 4; i++) {
+          const col = (((x0 - 1 + i) % meta.width) + meta.width) % meta.width
+          const p = (row * meta.width + col) * 2
+          ru += frame[p] * wx[i]
+          rv += frame[p + 1] * wx[i]
+        }
+        u += ru * wy[j]
+        v += rv * wy[j]
       }
-      const [u00, v00] = at(x0, y0)
-      const [u10, v10] = at(x1, y0)
-      const [u01, v01] = at(x0, y1)
-      const [u11, v11] = at(x1, y1)
-      const u =
-        (u00 * (1 - fx) + u10 * fx) * (1 - fy) +
-        (u01 * (1 - fx) + u11 * fx) * fy
-      const v =
-        (v00 * (1 - fx) + v10 * fx) * (1 - fy) +
-        (v01 * (1 - fx) + v11 * fx) * fy
+      // The weights sum to 1, so the byte offset dequantises after the sum.
+      u = meta.uMin + u * uScale
+      v = meta.vMin + v * vScale
       return { u, v, value: Math.hypot(u, v) }
     },
   }

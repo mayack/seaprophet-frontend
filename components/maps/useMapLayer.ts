@@ -30,8 +30,13 @@ export interface UseMapLayerReturn {
 /** Where a layer's frames come from and how the engine reads them. */
 interface LayerSource {
   /** Frame times plus the field that decodes them; null if unavailable. */
-  load: () => Promise<{ times: string[]; field: ParticleField } | null>
-  fetchFrame: (index: number) => Promise<Uint8Array | null>
+  /** `version` names the field's build (its meta's generatedAt). */
+  load: () => Promise<{
+    times: string[]
+    version: string
+    field: ParticleField
+  } | null>
+  fetchFrame: (index: number, version: string) => Promise<Uint8Array | null>
   /**
    * Playback cadence. The cross-fade spans the ENTIRE interval, so during
    * playback the field is continuously morphing — one frame finishes
@@ -44,7 +49,13 @@ const SOURCES: Record<MapLayer, LayerSource> = {
   wind: {
     load: async () => {
       const meta = await fetchWindMeta()
-      return meta ? { times: meta.times, field: createWindField(meta) } : null
+      return meta
+        ? {
+            times: meta.times,
+            version: meta.generatedAt,
+            field: createWindField(meta),
+          }
+        : null
     },
     fetchFrame: fetchWindFrame,
     // 1.5 s per 3h frame sweeps the 5-day timeline in ~60 s.
@@ -55,7 +66,11 @@ const SOURCES: Record<MapLayer, LayerSource> = {
       // Without the mask, swell still shows; it just isn't clipped to the coast.
       const [meta, mask] = await Promise.all([fetchSwellMeta(), loadLandMask()])
       return meta
-        ? { times: meta.times, field: createSwellField(meta, mask) }
+        ? {
+            times: meta.times,
+            version: meta.generatedAt,
+            field: createSwellField(meta, mask),
+          }
         : null
     },
     fetchFrame: fetchSwellFrame,
@@ -126,6 +141,10 @@ export function useMapLayer(
   // The colour fill under the particles, for layers that have one (swell).
   const fillRef = useRef<FieldFill | null>(null)
   const framesRef = useRef(new Map<string, Uint8Array>())
+  // Each layer's field build (meta generatedAt), set when the layer loads:
+  // part of every frame's URL and cache key, so a rebuild never mixes in
+  // frames of the last one.
+  const versionsRef = useRef<Partial<Record<MapLayer, string>>>({})
   // Guards against a slow frame fetch landing after the user scrubbed on.
   const wantedFrameRef = useRef(0)
   // Read when an engine is created, so one made while suspended starts paused.
@@ -136,10 +155,12 @@ export function useMapLayer(
 
   const loadFrame = useCallback(
     async (layer: MapLayer, index: number): Promise<Uint8Array | null> => {
-      const key = `${layer}:${index}`
+      const version = versionsRef.current[layer]
+      if (version === undefined) return null
+      const key = `${layer}:${version}:${index}`
       const cached = framesRef.current.get(key)
       if (cached) return cached
-      const frame = await SOURCES[layer].fetchFrame(index)
+      const frame = await SOURCES[layer].fetchFrame(index, version)
       if (frame) framesRef.current.set(key, frame)
       return frame
     },
@@ -159,6 +180,7 @@ export function useMapLayer(
     void (async () => {
       const loaded = await SOURCES[activeLayer].load()
       if (cancelled || !loaded) return
+      versionsRef.current[activeLayer] = loaded.version
       const times = withinForecast(loaded.times)
       const start = nowFrameIndex(times)
       const frame = await loadFrame(activeLayer, start)

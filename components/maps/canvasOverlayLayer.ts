@@ -15,10 +15,22 @@ void main() {
 const FRAGMENT_SHADER = `
 precision mediump float;
 uniform sampler2D u_texture;
+uniform float u_gain;
 varying vec2 v_uv;
 void main() {
-  gl_FragColor = texture2D(u_texture, v_uv);
+  gl_FragColor = texture2D(u_texture, v_uv) * u_gain;
 }`
+
+/**
+ * Overlay-style blending for light marks (CanvasOverlayLayer.overlay),
+ * each strength at a mark's full alpha.
+ */
+export interface OverlayBlend {
+  /** Brightens the map under a mark, keeping its hue: colour × (1 + this). */
+  strength: number
+  /** Then lifts it toward white, as Photoshop's screen: + this × (1 − colour). */
+  whiten: number
+}
 
 function compile(
   gl: WebGLRenderingContext,
@@ -50,12 +62,19 @@ export class CanvasOverlayLayer implements mapboxgl.CustomLayerInterface {
   readonly renderingMode = '2d' as const
   /** False skips drawing (e.g. while the particles are paused). */
   visible = true
+  /**
+   * How the canvas lands on the map. Null: painted over it. Otherwise close
+   * to Photoshop's overlay for light marks: each a lighter, slightly whiter
+   * shade of the fill under it rather than white paint (OverlayBlend).
+   */
+  overlay: OverlayBlend | null = null
 
   private canvas: HTMLCanvasElement
   private program: WebGLProgram | null = null
   private buffer: WebGLBuffer | null = null
   private texture: WebGLTexture | null = null
   private posLocation = -1
+  private gainLocation: WebGLUniformLocation | null = null
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
@@ -69,6 +88,7 @@ export class CanvasOverlayLayer implements mapboxgl.CustomLayerInterface {
     gl.linkProgram(program)
     this.program = program
     this.posLocation = gl.getAttribLocation(program, 'a_pos')
+    this.gainLocation = gl.getUniformLocation(program, 'u_gain')
 
     this.buffer = gl.createBuffer()
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer)
@@ -112,8 +132,21 @@ export class CanvasOverlayLayer implements mapboxgl.CustomLayerInterface {
     gl.disable(gl.DEPTH_TEST)
     gl.disable(gl.STENCIL_TEST)
     gl.enable(gl.BLEND)
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    if (this.overlay) {
+      // Premultiplied white at alpha a is (a, a, a), scaled by u_gain = g.
+      // Pass 1, rgb = dst + dst·g·a; pass 2, rgb = dst + g·a·(1 − dst).
+      // The map's alpha is left as it is.
+      gl.blendFuncSeparate(gl.DST_COLOR, gl.ONE, gl.ZERO, gl.ONE)
+      gl.uniform1f(this.gainLocation, this.overlay.strength)
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+      gl.blendFuncSeparate(gl.ONE_MINUS_DST_COLOR, gl.ONE, gl.ZERO, gl.ONE)
+      gl.uniform1f(this.gainLocation, this.overlay.whiten)
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    } else {
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+      gl.uniform1f(this.gainLocation, 1)
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    }
   }
 
   onRemove(_map: mapboxgl.Map, gl: WebGLRenderingContext): void {

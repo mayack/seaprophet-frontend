@@ -51,11 +51,14 @@ export function zoomDensityFactor(zoom: number): number {
   return 1 - (1 - ZOOM_DENSITY_MIN) * Math.min(1, t)
 }
 
-/** On-screen speed multiplier for a zoom level (1 from ZOOM_FULL_SPEED in). */
-export function zoomSpeedFactor(zoom: number): number {
+/**
+ * On-screen speed multiplier for a zoom level (1 from ZOOM_FULL_SPEED in).
+ * `slope` overrides ZOOM_SPEED_SLOPE: lower slows down less zoomed out.
+ */
+export function zoomSpeedFactor(
+  zoom: number,
+  slope: number = ZOOM_SPEED_SLOPE
+): number {
   if (zoom >= ZOOM_FULL_SPEED) return 1
-  return Math.max(
-    ZOOM_SPEED_MIN,
-    Math.pow(2, (zoom - ZOOM_FULL_SPEED) * ZOOM_SPEED_SLOPE)
-  )
+  return Math.max(ZOOM_SPEED_MIN, Math.pow(2, (zoom - ZOOM_FULL_SPEED) * slope))
 }

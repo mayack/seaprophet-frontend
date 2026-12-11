@@ -1,6 +1,10 @@
 import type mapboxgl from 'mapbox-gl'
 import type { FieldFillStyle } from './fieldFill'
-import { CanvasOverlayLayer, PARTICLES_LAYER_ID } from './canvasOverlayLayer'
+import {
+  CanvasOverlayLayer,
+  type OverlayBlend,
+  PARTICLES_LAYER_ID,
+} from './canvasOverlayLayer'
 import { CrowdGrid } from './crowdGrid'
 import { GlobeCulling } from './globeCulling'
 import { layerBeforeId } from './mapLayerStack'
@@ -66,6 +70,8 @@ const TRAIL_STEP = 2
 const MOVING_TRAIL_POINTS = 3
 // Alpha is quantised into this many levels to batch strokes.
 const ALPHA_LEVELS = 10
+// Line-width steps for ParticleStyle.widthByValue (each a stroke pass).
+const SIZE_CLASSES = 4
 // Target on-screen speed: a fresh ~8 m/s breeze moves ~1.4 px/frame at
 // coastal zooms. The geographic step per frame is derived from this against
 // the current meters-per-pixel, scaled down when zoomed out (particleZoom.ts).
@@ -120,6 +126,106 @@ export interface ParticleStyle {
    * of slow (8 m/s itself is unchanged). Default 1, proportional.
    */
   speedContrast?: number
+  /**
+   * Tail length as this many frames of the particle's own motion, so faster
+   * flow draws longer trails (Windy's look), clamped to tailMinPx..tailMaxPx
+   * (× the zoom size). Omitted: a fixed STREAK_LENGTH_PX.
+   */
+  tailFrames?: number
+  tailMinPx?: number
+  tailMaxPx?: number
+  /** Tail fade exponent (see TAIL_FADE_POWER). */
+  tailFadePower?: number
+  /** Line width in CSS px at zoom size 1 (see LINE_WIDTH). */
+  lineWidth?: number
+  /**
+   * Line ends. Default: butt on streaks (a faded tail is many short pieces,
+   * and round caps overlapping at each join beaded it), round on crests.
+   * Round suits short streaks drawn at one opacity (tailFadePower 0).
+   */
+  lineCap?: CanvasLineCap
+  /**
+   * Each particle gets its own brightness, a random 1 − this .. 1 of the
+   * ramp's opacity, so a dense field shimmers rather than reading as rows
+   * of identical marks. Default 0: all alike.
+   */
+  opacityJitter?: number
+  /** Crests: half-length in CSS px at zoom size 1 (see CREST_HALF_PX). */
+  crestHalfPx?: number
+  /**
+   * Crests: each is turned by its own random angle, up to ± this many
+   * degrees, so a smooth field doesn't read as rows of combed-parallel
+   * marks. Default 0.
+   */
+  angleJitterDeg?: number
+  /**
+   * False: on-screen speed stays the same at every zoom, as on Windy,
+   * instead of slowing down zoomed out (zoomSpeedFactor). Default true.
+   */
+  slowWhenZoomedOut?: boolean
+  /**
+   * How steeply the zoomed-out slowdown falls: speed halves every 1/slope
+   * zoom levels below zoom 8. Default 0.75 (≈35% at zoom 6).
+   */
+  zoomOutSpeedSlope?: number
+  /**
+   * Zoomed out, marks shrink (zoomSizeFactor) no further than this fraction
+   * of their zoom-8 size. Default no floor.
+   */
+  minZoomSize?: number
+  /**
+   * True: line width doesn't shrink zoomed out with the rest of the mark
+   * (only grows zoomed in), so small marks stay solid strokes rather than
+   * thin wisps. Default false.
+   */
+  keepWidthZoomedOut?: boolean
+  /**
+   * Caps how many times more particles there are zoomed out than at zoom 8
+   * (zoomDensityFactor reaches ~4.6× at zoom 4). Default no cap.
+   */
+  maxZoomedOutDensity?: number
+  /**
+   * Line width by the field's value instead of one width for all: `width0`
+   * CSS px (at zoom size 1) at `value0` and below, `width1` at `value1` and
+   * above, in SIZE_CLASSES steps between. Bigger waves, bolder marks. With
+   * `crestHalf0`/`crestHalf1`, a crest's half-length follows the value the
+   * same way (instead of crestHalfPx), so small seas keep long, thin marks
+   * rather than shrinking into dots.
+   */
+  widthByValue?: {
+    value0: number
+    value1: number
+    width0: number
+    width1: number
+    crestHalf0?: number
+    crestHalf1?: number
+  }
+  /**
+   * Crests: smeared back along their travel, as Windy's waves are, into a
+   * soft brushed mark: the crest repeated every `stepPx` behind itself, up
+   * between a minimum and a maximum length set by zoom (`byZoom`: [zoom,
+   * minPx, maxPx] stops, highest zoom first, CSS px at zoom size 1, linear
+   * between and held past the ends), by its speed: none at `fromSpeed` CSS
+   * px/frame or slower up to the maximum from `fullSpeed` (both before the
+   * zoomed-out slowdown), never under the minimum. So fast long-period seas smear and slow
+   * short ones stay thin strokes, and the minimum can turn small seas from
+   * hairlines into stubby marks zoomed out, as on Windy. Fades from the
+   * leading edge to nothing at the back as (1 − t)^`fadePower`.
+   */
+  crestSmear?: {
+    fromSpeed: number
+    fullSpeed: number
+    byZoom: [number, number, number][]
+    stepPx: number
+    fadePower: number
+  }
+  /**
+   * Crests: each a random fraction longer or shorter, up to ± this, so marks
+   * don't read as a uniform hatching. Default 0.
+   */
+  lengthJitter?: number
+  /** Overlay-style blending instead of painting (CanvasOverlayLayer.overlay). */
+  overlay?: OverlayBlend
 }
 
 /** The wind look, and the default: ≈590 streaks on a 1440×900 viewport at zoom 8. */
@@ -186,6 +292,25 @@ function bucketStyles(stops: ColorStop[]): string[] {
   )
 }
 
+/** [minPx, maxPx] at `zoom` from [zoom, minPx, maxPx] stops, highest first. */
+function smearAtZoom(
+  stops: [number, number, number][],
+  zoom: number
+): [number, number] {
+  const first = stops[0]
+  if (zoom >= first[0]) return [first[1], first[2]]
+  for (let i = 1; i < stops.length; i++) {
+    const [z1, min1, max1] = stops[i]
+    if (zoom >= z1) {
+      const [z0, min0, max0] = stops[i - 1]
+      const t = (z0 - zoom) / (z0 - z1)
+      return [min0 + (min1 - min0) * t, max0 + (max1 - max0) * t]
+    }
+  }
+  const last = stops[stops.length - 1]
+  return [last[1], last[2]]
+}
+
 function colorIndex(stops: ColorStop[], value: number): number {
   for (let i = stops.length - 1; i >= 0; i--) {
     if (value >= stops[i][0]) return i
@@ -199,6 +324,8 @@ interface Particle {
   age: number
   life: number
   color: number
+  // Line-width step (ParticleStyle.widthByValue), 0 without one.
+  size: number
   // Tail ring buffer: geographic positions plus their projected screen
   // positions, valid for the camera `epoch` they were projected in.
   tLon: Float64Array
@@ -217,6 +344,13 @@ interface Particle {
   dy: number
   // 0..1, from setVisibility at the particle's position; scales its opacity.
   shown: number
+  // 0..1, this particle's own brightness (ParticleStyle.opacityJitter).
+  bright: number
+  // This particle's own length factor (ParticleStyle.lengthJitter).
+  lengthScale: number
+  // This particle's own tilt, as cos/sin (ParticleStyle.angleJitterDeg).
+  tiltCos: number
+  tiltSin: number
 }
 
 /**
@@ -252,6 +386,8 @@ export class ParticleEngine {
   private moving = false
   // This frame's particle size by zoom (zoomSizeFactor).
   private zoomSize = 1
+  // This frame's on-screen speed factor by zoom (zoomSpeedFactor).
+  private zoomSpeed = 1
   private crowd = new CrowdGrid()
   private globe: GlobeCulling
   // Segment buffers per (colour, alpha level): x0,y0,x1,y1 runs.
@@ -302,8 +438,42 @@ export class ParticleEngine {
   /** Use the field's light-map colours (if it has them) or its usual ones. */
   setLight(light: boolean): void {
     this.light = light
-    if (this.field)
-      this.bucketStyles = bucketStyles(this.colorStops(this.field))
+    if (this.field) this.bucketStyles = this.styledBuckets(this.field)
+  }
+
+  /** Line-width steps: SIZE_CLASSES with widthByValue, else 1. */
+  private sizeClasses(): number {
+    return this.style.widthByValue ? SIZE_CLASSES : 1
+  }
+
+  /** strokeStyle per (width step, colour, alpha level). */
+  private styledBuckets(field: ParticleField): string[] {
+    const styles = bucketStyles(this.colorStops(field))
+    return Array.from({ length: this.sizeClasses() }, () => styles).flat()
+  }
+
+  /** A value's line-width step (ParticleStyle.widthByValue). */
+  private sizeClass(value: number): number {
+    const w = this.style.widthByValue
+    if (!w) return 0
+    const t = Math.max(
+      0,
+      Math.min(1, (value - w.value0) / (w.value1 - w.value0))
+    )
+    return Math.round(t * (SIZE_CLASSES - 1))
+  }
+
+  /** A step's line width in CSS px at zoom size 1. */
+  private classWidth(size: number): number {
+    const w = this.style.widthByValue
+    if (!w) return this.style.lineWidth ?? LINE_WIDTH
+    return w.width0 + ((w.width1 - w.width0) * size) / (SIZE_CLASSES - 1)
+  }
+
+  /** First bucket of a particle's width step and colour. */
+  private bucketBase(p: Particle): number {
+    const colors = this.bucketStyles.length / ALPHA_LEVELS / this.sizeClasses()
+    return (p.size * colors + p.color) * ALPHA_LEVELS
   }
 
   private colorStops(field: ParticleField): ColorStop[] {
@@ -313,7 +483,8 @@ export class ParticleEngine {
   setField(field: ParticleField, frame: Uint8Array): void {
     this.field = field
     this.style = field.style ?? STREAK_STYLE
-    this.bucketStyles = bucketStyles(this.colorStops(field))
+    this.layer.overlay = this.style.overlay ?? null
+    this.bucketStyles = this.styledBuckets(field)
     this.buckets = this.bucketStyles.map(() => [])
     this.frame = frame
     this.prevFrame = null
@@ -389,7 +560,10 @@ export class ParticleEngine {
   }
 
   private particleTarget(): number {
-    const density = zoomDensityFactor(this.map.getZoom())
+    const density = Math.min(
+      this.style.maxZoomedOutDensity ?? Infinity,
+      zoomDensityFactor(this.map.getZoom())
+    )
     return Math.min(
       MAX_PARTICLES,
       Math.round(
@@ -405,6 +579,7 @@ export class ParticleEngine {
       age: 0,
       life: 0,
       color: 0,
+      size: 0,
       tLon: new Float64Array(TRAIL_POINTS),
       tLat: new Float64Array(TRAIL_POINTS),
       tX: new Float32Array(TRAIL_POINTS),
@@ -418,6 +593,10 @@ export class ParticleEngine {
       dx: 0,
       dy: 0,
       shown: 1,
+      bright: 1,
+      lengthScale: 1,
+      tiltCos: 1,
+      tiltSin: 0,
     }
     this.respawn(p)
     // Stagger ages at seed so the first wave doesn't die all at once.
@@ -463,6 +642,13 @@ export class ParticleEngine {
     p.dx = 0
     p.dy = 0
     p.shown = placed ? this.placeAt(p.lon, p.lat) : 0
+    p.bright = 1 - Math.random() * (this.style.opacityJitter ?? 0)
+    p.lengthScale = 1 + (Math.random() * 2 - 1) * (this.style.lengthJitter ?? 0)
+    const tilt =
+      ((Math.random() * 2 - 1) * (this.style.angleJitterDeg ?? 0) * Math.PI) /
+      180
+    p.tiltCos = Math.cos(tilt)
+    p.tiltSin = Math.sin(tilt)
   }
 
   /**
@@ -582,6 +768,7 @@ export class ParticleEngine {
       return false
     }
     p.color = colorIndex(field.colorStops, s.value)
+    p.size = this.sizeClass(s.value)
 
     const to = this.map.project([p.lon, p.lat])
     if (
@@ -629,11 +816,18 @@ export class ParticleEngine {
       (156543.03 * Math.cos((center.lat * Math.PI) / 180)) /
       Math.pow(2, this.map.getZoom())
     // Seconds of advection per animation frame to hit the target speed.
-    this.zoomSize = zoomSizeFactor(this.map.getZoom())
+    this.zoomSize = Math.max(
+      this.style.minZoomSize ?? 0,
+      zoomSizeFactor(this.map.getZoom())
+    )
+    const zoomSpeed = (this.zoomSpeed =
+      this.style.slowWhenZoomedOut === false
+        ? 1
+        : zoomSpeedFactor(this.map.getZoom(), this.style.zoomOutSpeedSlope))
     const dt =
       (TARGET_PX_PER_FRAME_AT_8MS *
         this.style.speedScale *
-        zoomSpeedFactor(this.map.getZoom()) *
+        zoomSpeed *
         metersPerPixel) /
       8
 
@@ -652,13 +846,21 @@ export class ParticleEngine {
       else this.collectTail(p)
     }
 
-    ctx.lineWidth = Math.max(MIN_LINE_WIDTH, LINE_WIDTH * this.zoomSize)
+    const perClass = this.buckets.length / this.sizeClasses()
+    const widthZoom = this.style.keepWidthZoomedOut
+      ? Math.max(1, this.zoomSize)
+      : this.zoomSize
     // Butt caps on streaks: a tail is many short pieces at different alphas,
     // and round caps overlapping at each join beaded it.
-    ctx.lineCap = this.style.shape === 'streak' ? 'butt' : 'round'
+    ctx.lineCap =
+      this.style.lineCap ?? (this.style.shape === 'streak' ? 'butt' : 'round')
     for (let b = 0; b < this.buckets.length; b++) {
       const seg = this.buckets[b]
       if (seg.length === 0) continue
+      ctx.lineWidth = Math.max(
+        MIN_LINE_WIDTH,
+        this.classWidth(Math.floor(b / perClass)) * widthZoom
+      )
       ctx.strokeStyle = this.bucketStyles[b]
       ctx.beginPath()
       for (let i = 0; i < seg.length; i += 4) {
@@ -681,7 +883,9 @@ export class ParticleEngine {
         1,
         p.age / this.style.fadeInFrames,
         (p.life - p.age) / this.style.fadeOutFrames
-      ) * p.shown
+      ) *
+      p.shown *
+      p.bright
     )
   }
 
@@ -691,18 +895,52 @@ export class ParticleEngine {
     if (life <= 0) return
     const len = Math.hypot(p.dx, p.dy)
     if (len === 0) return
-    const half = CREST_HALF_PX * this.zoomSize
-    // Perpendicular to the step (dx, dy).
-    const hx = (-p.dy / len) * half
-    const hy = (p.dx / len) * half
-    this.queue(
-      p.color * ALPHA_LEVELS,
-      life,
-      p.x - hx,
-      p.y - hy,
-      p.x + hx,
-      p.y + hy
-    )
+    const w = this.style.widthByValue
+    const base =
+      w?.crestHalf0 !== undefined && w.crestHalf1 !== undefined
+        ? w.crestHalf0 +
+          ((w.crestHalf1 - w.crestHalf0) * p.size) / (SIZE_CLASSES - 1)
+        : (this.style.crestHalfPx ?? CREST_HALF_PX)
+    const half = base * p.lengthScale * this.zoomSize
+    // Perpendicular to the step (dx, dy), turned by the particle's tilt.
+    const px = -p.dy / len
+    const py = p.dx / len
+    const hx = (px * p.tiltCos - py * p.tiltSin) * half
+    const hy = (px * p.tiltSin + py * p.tiltCos) * half
+    const bucket = this.bucketBase(p)
+    const smear = this.style.crestSmear
+    if (!smear) {
+      this.queue(bucket, life, p.x - hx, p.y - hy, p.x + hx, p.y + hy)
+      return
+    }
+    // Measured before the zoomed-out slowdown, so a sea smears the same at
+    // every zoom (only zoomSize shrinks it, as the crest).
+    const speed = len / this.zoomSpeed
+    const ramp = (speed - smear.fromSpeed) / (smear.fullSpeed - smear.fromSpeed)
+    const [minPx, maxPx] = smearAtZoom(smear.byZoom, this.map.getZoom())
+    const length =
+      Math.max(minPx, maxPx * Math.max(0, Math.min(1, ramp))) * this.zoomSize
+    if (length < smear.stepPx) {
+      this.queue(bucket, life, p.x - hx, p.y - hy, p.x + hx, p.y + hy)
+      return
+    }
+    const steps = Math.round(length / smear.stepPx)
+    // Back along the travel from a crisp leading edge, fading to nothing.
+    const bx = ((-p.dx / len) * length) / steps
+    const by = ((-p.dy / len) * length) / steps
+    for (let k = 0; k <= steps; k++) {
+      const t = k / steps
+      const ox = bx * k
+      const oy = by * k
+      this.queue(
+        bucket,
+        life * Math.pow(1 - t, smear.fadePower),
+        p.x - hx + ox,
+        p.y - hy + oy,
+        p.x + hx + ox,
+        p.y + hy + oy
+      )
+    }
   }
 
   /** Queue a particle's tail segments into the colour/alpha buckets. */
@@ -725,8 +963,8 @@ export class ParticleEngine {
 
     // Trace back from the head until the tail is `length` long, newest part
     // brightest, fading towards the end.
-    const length = STREAK_LENGTH_PX * this.zoomSize
-    const colorBase = p.color * ALPHA_LEVELS
+    const length = this.tailLength(p)
+    const colorBase = this.bucketBase(p)
     let prevX = p.x
     let prevY = p.y
     let drawn = 0
@@ -766,6 +1004,17 @@ export class ParticleEngine {
     }
   }
 
+  /** How long a particle's tail is drawn, in CSS px. */
+  private tailLength(p: Particle): number {
+    const { tailFrames, tailMinPx = 0, tailMaxPx = Infinity } = this.style
+    if (!tailFrames) return STREAK_LENGTH_PX * this.zoomSize
+    const px = Math.hypot(p.dx, p.dy) * tailFrames
+    return Math.max(
+      tailMinPx * this.zoomSize,
+      Math.min(tailMaxPx * this.zoomSize, px)
+    )
+  }
+
   /**
    * Queue one stretch of a tail, `from` px behind the head, in short pieces
    * each faded by its distance from the head (TAIL_FADE_POWER).
@@ -786,7 +1035,10 @@ export class ParticleEngine {
     const pieces = Math.max(1, Math.ceil(len / TAIL_PIECE_PX))
     for (let n = 0; n < pieces; n++) {
       const mid = from + ((n + 0.5) / pieces) * len
-      const fade = Math.pow(Math.max(0, 1 - mid / length), TAIL_FADE_POWER)
+      const fade = Math.pow(
+        Math.max(0, 1 - mid / length),
+        this.style.tailFadePower ?? TAIL_FADE_POWER
+      )
       this.queue(
         colorBase,
         fade * life,

@@ -82,6 +82,7 @@ import {
   SPOTS_UNCLUSTERED_LAYER_ID,
 } from '@/components/maps/spotClusters'
 import { ViewportSpotsCarousel } from '@/components/maps/ViewportSpotsCarousel'
+import { LayerLegend } from '@/components/maps/LayerLegend'
 import { useNowConditions } from '@/contexts/NowConditionsContext'
 import { normalizeUserUnits } from '@/constants/units'
 
@@ -261,6 +262,11 @@ export function MapNavigator({
     userLocation: distanceOrigin,
     updateSpotLayers,
   })
+
+  // Desktop: the legend rides in the spot cards' arrow row while the cards
+  // show; otherwise it stands alone at the bottom left.
+  const legendInCarousel =
+    activeLayer !== null && !isSpotOpen && visibleSpots.length > 0
 
   useMapViewMemory(map)
 
@@ -511,6 +517,25 @@ export function MapNavigator({
           </Button>
         </Card>
 
+        {/* The active layer's colour scale: above the layers bar on phones.
+            On desktop it sits in the spot cards' arrow row, level with the
+            arrows (see legendInCarousel), or at the bottom left while the
+            cards are away. */}
+        {activeLayer && !isEditing && (
+          <LayerLegend
+            layer={activeLayer}
+            style={
+              {
+                '--legend-bottom': `${layersBarBottomPx + LAYOUT.topBarPx + LAYOUT.topBarGapPx}px`,
+              } as React.CSSProperties
+            }
+            className={cn(
+              'pointer-events-none absolute bottom-(--legend-bottom) left-4 z-10 lg:bottom-4',
+              legendInCarousel && 'lg:hidden'
+            )}
+          />
+        )}
+
         {!isEditing && (
           <TooltipProvider>
             <div className="absolute top-4 left-4 flex flex-col items-start gap-3">
@@ -674,6 +699,14 @@ export function MapNavigator({
             visible={!isSpotOpen}
             onSelectSpot={handleSpotClick}
             onHeightChange={setCarouselHeight}
+            leading={
+              legendInCarousel && activeLayer ? (
+                <LayerLegend
+                  layer={activeLayer}
+                  className="pointer-events-none hidden lg:flex"
+                />
+              ) : undefined
+            }
             conditions={nowConditions}
             units={cardUnits}
           />

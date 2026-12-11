@@ -18,6 +18,11 @@ interface ViewportSpotsCarouselProps {
   units?: UserUnits
   /** Reports the strip's height (px; 0 while it renders nothing). */
   onHeightChange?: (px: number) => void
+  /**
+   * Shown at the left end of the arrows' row, level with them (the active
+   * map layer's legend on desktop).
+   */
+  leading?: React.ReactNode
 }
 
 export function ViewportSpotsCarousel({
@@ -27,6 +32,7 @@ export function ViewportSpotsCarousel({
   conditions,
   units,
   onHeightChange,
+  leading,
 }: ViewportSpotsCarouselProps): React.JSX.Element | null {
   const rootRef = useRef<HTMLDivElement>(null)
   const hasSpots = spots.length > 0
@@ -100,9 +106,15 @@ export function ViewportSpotsCarousel({
           : 'pointer-events-none opacity-0'
       )}
     >
-      {showControls && (
-        <div className="hidden items-center justify-end px-4 sm:flex">
-          <div className="flex rounded-md shadow-sm ring-1 ring-foreground/10">
+      {(showControls || leading) && (
+        <div className="hidden items-center justify-between gap-4 px-4 sm:flex">
+          {leading ?? <span />}
+          <div
+            className={cn(
+              'flex rounded-md shadow-sm ring-1 ring-foreground/10',
+              !showControls && 'invisible'
+            )}
+          >
             <Button
               variant="elevated"
               size="icon-xs"

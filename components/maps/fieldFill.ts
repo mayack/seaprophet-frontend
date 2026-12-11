@@ -40,6 +40,30 @@ export interface FieldFillStyle {
   colorStops: FillStop[]
   /** Layer opacity, 0..1. */
   opacity: number
+  /**
+   * Cut the colour to the sea (swell). False paints land and sea alike, the
+   * way Windy's wind layer does, and skips the coastline work. Default true.
+   */
+  clipToWater?: boolean
+  /**
+   * Mapbox Standard slot to draw in. 'bottom' (default) sits under roads;
+   * 'middle' covers them too, as Windy's wind layer hides the road web.
+   */
+  slot?: 'bottom' | 'middle'
+  /**
+   * Trace the coast (and lakes) over the fill in this colour, as Windy
+   * does: a fill that covers land and sea alike would otherwise hide where
+   * one meets the other.
+   */
+  coastline?: { color: string; width: number }
+  /**
+   * Draw the place names ourselves while the fill shows, in these colours,
+   * with the basemap's own hidden. Mapbox Standard picks the halo from
+   * the text colour (a white or mid-grey outline in daylight), which looked
+   * embossed over a colour fill; Windy uses white names with a faint dark
+   * shadow. Omitted: the basemap's labels as they are.
+   */
+  placeLabels?: { color: string; haloColor: string; haloBlur: number }
 }
 
 const LAYER_IDS = ['field-fill-0', 'field-fill-1'] as const
@@ -50,7 +74,18 @@ const LAYER_IDS = ['field-fill-0', 'field-fill-1'] as const
 const WATER_SOURCE = 'field-fill-water'
 const WATER_LAYER = 'field-fill-water'
 const WATER_SOURCE_LAYER = 'water'
-// Mapbox Standard's slot above land and water but below roads and labels.
+// The coastline traced over the fill (FieldFillStyle.coastline).
+const COAST_LAYER = 'field-fill-coast'
+// Our own place names (FieldFillStyle.placeLabels), over the fill.
+const LABEL_SOURCE_LAYER = 'place_label'
+const LABEL_LAYERS = [
+  'field-fill-label-country',
+  'field-fill-label-major',
+  'field-fill-label-minor',
+] as const
+const LABEL_SLOT = 'top'
+// Mapbox Standard's slot above land and water but below roads and labels,
+// unless the style asks for another (FieldFillStyle.slot).
 const FILL_SLOT = 'bottom'
 // Coarse grid budget: every pixel is a field sample on the main thread
 // (~50 ms here), and the data is 0.5°, so more buys nothing.
@@ -70,7 +105,9 @@ const MAX_MERCATOR_LAT = 85.0511
 const SETTLE_FADE_MS = 250
 // Give up waiting for Mapbox to load an image after this long and swap anyway.
 const LOAD_TIMEOUT_MS = 1500
-const LUT_SIZE = 256
+// Colour table entries across the ramp: 256 stepped visibly at the low end,
+// where the wind ramp changes colour fastest.
+const LUT_SIZE = 4096
 
 interface Extent {
   west: number
@@ -89,9 +126,12 @@ function latFromMercatorY(y: number): number {
   return (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180) / Math.PI
 }
 
-/** RGBA lookup, LUT_SIZE entries spanning 0..the last stop's value. */
-function buildLut(stops: FillStop[]): Uint8ClampedArray {
-  const lut = new Uint8ClampedArray(LUT_SIZE * 4)
+/**
+ * RGBA lookup, LUT_SIZE entries spanning 0..the last stop's value, unrounded
+ * so the paint can dither (see paint).
+ */
+function buildLut(stops: FillStop[]): Float32Array {
+  const lut = new Float32Array(LUT_SIZE * 4)
   const max = stops[stops.length - 1][0]
   for (let i = 0; i < LUT_SIZE; i++) {
     const value = (i / (LUT_SIZE - 1)) * max
@@ -178,7 +218,7 @@ export class FieldFill {
   private map: mapboxgl.Map
   private field: ParticleField
   private style: FieldFillStyle
-  private lut: Uint8ClampedArray
+  private lut: Float32Array
   private lutScale: number
   private canvas = document.createElement('canvas')
   private frame: Uint8Array | null = null
@@ -198,11 +238,16 @@ export class FieldFill {
   // Water tiles arrived since the last render, so the coast it drew may be
   // missing pieces; re-render once the map goes idle.
   private waterTilesChanged = false
+  // Whether the basemap showed its own place labels before we hid them.
+  private savedLabels: { importId: string; value: unknown } | null = null
   private moveEndHandler = (): void => this.request(SETTLE_FADE_MS)
   private styleLoadHandler = (): void => {
-    // A style swap (theme change) drops our sources and layers.
+    // A style swap (theme change) drops our sources and layers, and brings
+    // its own label colours.
     this.added = [false, false]
     this.front = 0
+    this.savedLabels = null
+    this.hideBasemapLabels()
     this.request(0)
   }
   private sourceDataHandler = (e: mapboxgl.MapSourceDataEvent): void => {
@@ -227,6 +272,25 @@ export class FieldFill {
     map.on('style.load', this.styleLoadHandler)
     map.on('sourcedata', this.sourceDataHandler)
     map.on('idle', this.idleHandler)
+    this.hideBasemapLabels()
+  }
+
+  /**
+   * The map's style, or null while one is loading: getStyle throws then
+   * ("Style is not done loading"), e.g. when turning wind on swaps to the
+   * dark map just as the fill is created. style.load catches up after.
+   */
+  private style_(): mapboxgl.StyleSpecification | null {
+    try {
+      return this.map.getStyle() ?? null
+    } catch {
+      return null
+    }
+  }
+
+  /** The Standard basemap's import id, if the style imports one. */
+  private basemapImport(): string | null {
+    return this.style_()?.imports?.[0]?.id ?? null
   }
 
   /** Show a frame, cross-fading from the current one over `fadeMs`. */
@@ -238,7 +302,8 @@ export class FieldFill {
   /**
    * The fill's own opacity at a point, 0..1 (before the layer's overall
    * opacity): 0 on land and inland water, 1 on the sea. Null
-   * outside the last painted area, or before the first paint.
+   * outside the last painted area, before the first paint, or when the fill
+   * isn't cut to the sea.
    */
   opacityAt(lon: number, lat: number): number | null {
     const p = this.painted
@@ -256,14 +321,243 @@ export class FieldFill {
     return p.alpha[j * p.w + i] / 255
   }
 
+  /** Hide the basemap's place labels for our own (placeLabels). */
+  private hideBasemapLabels(): void {
+    const importId = this.basemapImport()
+    if (!this.style.placeLabels || !importId || this.savedLabels) return
+    try {
+      const value = this.map.getConfigProperty(importId, 'showPlaceLabels')
+      this.map.setConfigProperty(importId, 'showPlaceLabels', false)
+      this.savedLabels = { importId, value }
+      this.ensureWater()
+    } catch {
+      // Style mid-load; style.load tries again.
+    }
+  }
+
+  private restoreBasemapLabels(): void {
+    const saved = this.savedLabels
+    this.savedLabels = null
+    if (!saved) return
+    try {
+      this.map.setConfigProperty(
+        saved.importId,
+        'showPlaceLabels',
+        (saved.value as boolean | null) ?? true
+      )
+    } catch {
+      // The map itself is being torn down.
+    }
+  }
+
+  /**
+   * Our place names: Mapbox Standard's country and settlement label layers
+   * (same data, filters, sizes and order), painted as placeLabels says and
+   * without the settlement dots.
+   */
+  private addLabelLayers(): void {
+    const labels = this.style.placeLabels
+    if (!labels || !this.usesSlots()) return
+    const name: mapboxgl.ExpressionSpecification = [
+      'coalesce',
+      ['get', 'name_en'],
+      ['get', 'name'],
+    ]
+    const worldview: mapboxgl.ExpressionSpecification = [
+      'match',
+      ['get', 'worldview'],
+      ['all', 'US'],
+      true,
+      false,
+    ]
+    const paint = {
+      'text-color': labels.color,
+      'text-halo-color': labels.haloColor,
+      'text-halo-width': 1,
+      'text-halo-blur': labels.haloBlur,
+      'text-emissive-strength': 1,
+    }
+    const font = (weight: string): string[] => [
+      `Inter ${weight}`,
+      `Arial Unicode MS ${weight === 'Regular' ? 'Regular' : 'Bold'}`,
+    ]
+    const layers: mapboxgl.SymbolLayerSpecification[] = [
+      {
+        id: LABEL_LAYERS[0],
+        type: 'symbol',
+        source: WATER_SOURCE,
+        'source-layer': LABEL_SOURCE_LAYER,
+        minzoom: 1,
+        maxzoom: 10,
+        filter: [
+          'all',
+          [
+            'match',
+            ['get', 'class'],
+            ['country', 'disputed_country'],
+            true,
+            false,
+          ],
+          worldview,
+        ],
+        layout: {
+          'text-field': name,
+          'text-font': font('Medium'),
+          'text-size': [
+            'interpolate',
+            ['cubic-bezier', 0.2, 0, 0.7, 1],
+            ['zoom'],
+            1,
+            ['step', ['get', 'symbolrank'], 11, 4, 9, 5, 8],
+            9,
+            ['step', ['get', 'symbolrank'], 22, 4, 19, 5, 17],
+          ],
+          'text-max-width': 6,
+        },
+        paint,
+      },
+      {
+        id: LABEL_LAYERS[1],
+        type: 'symbol',
+        source: WATER_SOURCE,
+        'source-layer': LABEL_SOURCE_LAYER,
+        minzoom: 2,
+        maxzoom: 15,
+        filter: [
+          'all',
+          ['<=', ['get', 'filterrank'], 3],
+          [
+            'match',
+            ['get', 'class'],
+            ['settlement', 'disputed_settlement'],
+            true,
+            false,
+          ],
+          worldview,
+          [
+            'step',
+            ['zoom'],
+            false,
+            2,
+            ['<=', ['get', 'symbolrank'], 6],
+            4,
+            ['<', ['get', 'symbolrank'], 7],
+            6,
+            ['<', ['get', 'symbolrank'], 8],
+            7,
+            ['<', ['get', 'symbolrank'], 10],
+            10,
+            ['<', ['get', 'symbolrank'], 11],
+            11,
+            ['<', ['get', 'symbolrank'], 13],
+            12,
+            ['<', ['get', 'symbolrank'], 15],
+            13,
+            ['>=', ['get', 'symbolrank'], 11],
+            14,
+            ['>=', ['get', 'symbolrank'], 15],
+          ],
+        ],
+        layout: {
+          'text-field': name,
+          'text-font': font('Medium'),
+          'symbol-sort-key': ['get', 'symbolrank'],
+          'text-size': [
+            'interpolate',
+            ['cubic-bezier', 0.2, 0, 0.9, 1],
+            ['zoom'],
+            3,
+            ['step', ['get', 'symbolrank'], 13, 6, 11],
+            6,
+            ['step', ['get', 'symbolrank'], 18, 6, 16, 7, 14],
+            8,
+            ['step', ['get', 'symbolrank'], 20, 9, 16, 10, 14],
+            15,
+            ['step', ['get', 'symbolrank'], 24, 9, 20, 12, 16, 15, 14],
+          ],
+          'text-max-width': 7,
+        },
+        paint,
+      },
+      {
+        id: LABEL_LAYERS[2],
+        type: 'symbol',
+        source: WATER_SOURCE,
+        'source-layer': LABEL_SOURCE_LAYER,
+        minzoom: 2,
+        maxzoom: 13,
+        filter: [
+          'all',
+          ['<=', ['get', 'filterrank'], 3],
+          [
+            'match',
+            ['get', 'class'],
+            ['settlement', 'disputed_settlement'],
+            true,
+            false,
+          ],
+          worldview,
+          [
+            'step',
+            ['zoom'],
+            ['>', ['get', 'symbolrank'], 6],
+            4,
+            ['>=', ['get', 'symbolrank'], 7],
+            6,
+            ['>=', ['get', 'symbolrank'], 8],
+            7,
+            ['>=', ['get', 'symbolrank'], 10],
+            10,
+            ['>=', ['get', 'symbolrank'], 11],
+            11,
+            ['>=', ['get', 'symbolrank'], 13],
+            12,
+            ['>=', ['get', 'symbolrank'], 15],
+          ],
+        ],
+        layout: {
+          'text-field': name,
+          'text-font': font('Regular'),
+          'symbol-sort-key': ['get', 'symbolrank'],
+          'text-size': [
+            'interpolate',
+            ['cubic-bezier', 0.2, 0, 0.9, 1],
+            ['zoom'],
+            3,
+            ['step', ['get', 'symbolrank'], 11, 9, 10],
+            6,
+            ['step', ['get', 'symbolrank'], 14, 9, 12, 12, 10],
+            8,
+            ['step', ['get', 'symbolrank'], 16, 9, 14, 12, 12, 15, 10],
+            13,
+            ['step', ['get', 'symbolrank'], 22, 9, 20, 12, 16, 15, 14],
+          ],
+          'text-max-width': 7,
+        },
+        paint,
+      },
+    ]
+    for (const layer of layers) {
+      if (!this.map.getLayer(layer.id)) {
+        this.map.addLayer({ ...layer, slot: LABEL_SLOT })
+      }
+    }
+  }
+
   destroy(): void {
     this.destroyed = true
     this.map.off('moveend', this.moveEndHandler)
     this.map.off('style.load', this.styleLoadHandler)
     this.map.off('sourcedata', this.sourceDataHandler)
     this.map.off('idle', this.idleHandler)
+    this.restoreBasemapLabels()
     try {
-      for (const id of [...LAYER_IDS, WATER_LAYER]) {
+      for (const id of [
+        ...LAYER_IDS,
+        WATER_LAYER,
+        COAST_LAYER,
+        ...LABEL_LAYERS,
+      ]) {
         if (this.map.getLayer(id)) this.map.removeLayer(id)
       }
       for (const id of [...LAYER_IDS, WATER_SOURCE]) {
@@ -277,7 +571,7 @@ export class FieldFill {
 
   /** Standard-based styles place layers by slot rather than by layer id. */
   private usesSlots(): boolean {
-    return !!this.map.getStyle()?.imports?.length
+    return !!this.style_()?.imports?.length
   }
 
   /**
@@ -305,6 +599,25 @@ export class FieldFill {
           this.usesSlots() ? undefined : this.firstSymbolLayer()
         )
       }
+      const coast = this.style.coastline
+      if (coast && !this.map.getLayer(COAST_LAYER)) {
+        this.map.addLayer(
+          {
+            id: COAST_LAYER,
+            type: 'line',
+            source: WATER_SOURCE,
+            'source-layer': WATER_SOURCE_LAYER,
+            paint: {
+              'line-color': coast.color,
+              'line-width': coast.width,
+              'line-emissive-strength': 1,
+            },
+            ...(this.usesSlots() ? { slot: this.fillSlot } : {}),
+          },
+          this.usesSlots() ? undefined : this.firstSymbolLayer()
+        )
+      }
+      this.addLabelLayers()
       return true
     } catch {
       // The style is mid-load; the next render tries again.
@@ -410,7 +723,7 @@ export class FieldFill {
    * Paint the current frame over `ext`, as seen at `zoom`, into the canvas.
    */
   private paint(frame: Uint8Array, ext: Extent, zoom: number): void {
-    const { field, lut, lutScale } = this
+    const { field, lut, lutScale, clips } = this
 
     // Coarse grid: the colour, and where the land mask puts the sea (the
     // stand-in until the map's water shapes are loaded).
@@ -430,21 +743,34 @@ export class FieldFill {
       for (let i = 0; i < w; i++) {
         const lon = ext.west + (i + 0.5) * lonStep
         const k = j * w + i
-        maskSea[k] = field.coverage
-          ? field.coverage(lon, lat) >= 0.5
-            ? 1
-            : 0
-          : !field.allows || field.allows(lon, lat)
-            ? 1
-            : 0
+        if (clips)
+          maskSea[k] = field.coverage
+            ? field.coverage(lon, lat) >= 0.5
+              ? 1
+              : 0
+            : !field.allows || field.allows(lon, lat)
+              ? 1
+              : 0
         const s = field.sample(frame, lon, lat)
         if (!s) continue
         const l = Math.min(LUT_SIZE - 1, Math.round(s.value * lutScale)) * 4
-        rgba[k * 4] = lut[l]
-        rgba[k * 4 + 1] = lut[l + 1]
-        rgba[k * 4 + 2] = lut[l + 2]
+        // Dither by up to half a level (the store rounds to the nearest), so
+        // long, gentle gradients don't break into 8-bit bands.
+        const d = Math.random() - 0.5
+        rgba[k * 4] = lut[l] + d
+        rgba[k * 4 + 1] = lut[l + 1] + d
+        rgba[k * 4 + 2] = lut[l + 2] + d
         rgba[k * 4 + 3] = lut[l + 3]
       }
+    }
+
+    // Unclipped, there's no coastline to keep crisp: the coarse grid is the
+    // image, and Mapbox's linear resampling smooths it on screen.
+    if (!this.clips) {
+      const out = this.sizedContext(this.canvas, w, h)
+      out?.putImageData(colour, 0, 0)
+      this.painted = null
+      return
     }
 
     // The image Mapbox shows, about one pixel per CSS px, so the coastline
@@ -530,11 +856,21 @@ export class FieldFill {
     }
   }
 
+  private get fillSlot(): string {
+    return this.style.slot ?? FILL_SLOT
+  }
+
+  private get clips(): boolean {
+    return this.style.clipToWater !== false
+  }
+
   private async renderOnce(fadeMs: number): Promise<void> {
     if (!this.frame || this.destroyed) return
     // Paint with the real coastline from the start, not the coarse mask
     // first and the real one a moment later.
-    await this.waterLoaded()
+    if (this.clips) await this.waterLoaded()
+    // Unclipped, the water shapes are only needed for the coastline.
+    else if (this.style.coastline) this.ensureWater()
     const frame = this.frame
     if (!frame || this.destroyed) return
     const ext = this.extent()
@@ -561,6 +897,12 @@ export class FieldFill {
     const slot = this.added[this.front] ? 1 - this.front : this.front
     const id = LAYER_IDS[slot]
     const loaded = this.sourceLoaded(id)
+    // A style still loading (a theme swap mid-render) refuses sources and
+    // layers; style.load renders again once it's ready.
+    if (!this.style_()) {
+      URL.revokeObjectURL(url)
+      return
+    }
     const source = this.map.getSource(id) as mapboxgl.ImageSource | undefined
     if (source && this.added[slot]) {
       source.updateImage({ url, coordinates })
@@ -579,11 +921,18 @@ export class FieldFill {
             // (dusk in the dark map), which tinted the ramp dark.
             'raster-emissive-strength': 1,
           },
-          ...(this.usesSlots() ? { slot: FILL_SLOT } : {}),
+          ...(this.usesSlots() ? { slot: this.fillSlot } : {}),
         },
         this.usesSlots() ? undefined : this.firstSymbolLayer()
       )
       this.added[slot] = true
+      // Keep the coastline over the fill.
+      if (this.map.getLayer(COAST_LAYER)) {
+        this.map.moveLayer(
+          COAST_LAYER,
+          this.usesSlots() ? undefined : this.firstSymbolLayer()
+        )
+      }
     }
     await loaded
     if (this.destroyed) {
@@ -593,6 +942,10 @@ export class FieldFill {
     const old = this.urls[slot]
     this.urls[slot] = url
     if (old) URL.revokeObjectURL(old)
+
+    // The style may have been swapped while the image loaded, taking the
+    // layer with it; style.load renders again.
+    if (!this.style_() || !this.map.getLayer(id)) return
 
     // Cross-fade: the new image in, the other out.
     const transition = { duration: fadeMs, delay: 0 }
@@ -627,6 +980,6 @@ export class FieldFill {
    * styles; Standard ones use FILL_SLOT instead).
    */
   private firstSymbolLayer(): string | undefined {
-    return this.map.getStyle()?.layers?.find((l) => l.type === 'symbol')?.id
+    return this.style_()?.layers?.find((l) => l.type === 'symbol')?.id
   }
 }

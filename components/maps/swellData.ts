@@ -32,7 +32,9 @@ const base = (): string => CONFIG.api.urls.polvo
 
 export async function fetchSwellMeta(): Promise<SwellFieldMeta | null> {
   try {
-    const res = await fetch(`${base()}/api/swell/meta`)
+    // Always checked with the server (a cheap 304 when unchanged): the meta
+    // names the field's build, and a stale one would point at stale frames.
+    const res = await fetch(`${base()}/api/swell/meta`, { cache: 'no-cache' })
     if (!res.ok) return null
     const body = (await res.json()) as { data?: SwellFieldMeta }
     return body.data ?? null
@@ -41,11 +43,19 @@ export async function fetchSwellMeta(): Promise<SwellFieldMeta | null> {
   }
 }
 
+/**
+ * One frame of the field build named by `version` (the meta's generatedAt).
+ * The version goes in the URL: frames are cached for hours, and a rebuild
+ * both changes the data and shifts which time each index holds.
+ */
 export async function fetchSwellFrame(
-  index: number
+  index: number,
+  version: string
 ): Promise<Uint8Array | null> {
   try {
-    const res = await fetch(`${base()}/api/swell/frame/${index}`)
+    const res = await fetch(
+      `${base()}/api/swell/frame/${index}?v=${encodeURIComponent(version)}`
+    )
     if (!res.ok) return null
     return new Uint8Array(await res.arrayBuffer())
   } catch {
@@ -53,57 +63,116 @@ export async function fetchSwellFrame(
   }
 }
 
-// The water itself is coloured by swell height (see fieldFill.ts): green
-// up to neutral swell (0.75 m), turning yellow by 1.5 m, then warming
-// through orange to red for big swell. Shown on the mono map (see
-// MapNavigator), so it's the only colour.
-//
-// Drawn solid, in muted colours (each the bright hue half-mixed with dark
-// grey). A see-through layer took on the map's own sea, which the basemap
-// shades differently by zoom, so the colours shifted as you zoomed.
-const SWELL_FILL: FieldFillStyle = {
+// The water is coloured by total wave height, swell and wind sea combined
+// (polvo's field; see fieldFill.ts), as Windy's waves
+// layer does: teal for small seas, through azure and blue by 2 m,
+// violet and magenta for big seas, pink past 6 m. The same on the light
+// and dark map.
+export const SWELL_FILL: FieldFillStyle = {
   opacity: 1,
   colorStops: [
-    [0, 48, 110, 64],
-    [0.75, 48, 110, 64],
-    [1.5, 143, 125, 49],
-    [6, 128, 40, 39],
-    [9, 98, 30, 34],
+    [0, 64, 162, 196],
+    [0.5, 34, 134, 180],
+    [1, 38, 118, 186],
+    [1.5, 50, 88, 196],
+    [2, 70, 68, 200],
+    [3, 140, 64, 204],
+    [4, 196, 74, 200],
+    [5, 214, 72, 160],
+    [6, 200, 60, 104],
+    [9, 230, 148, 180],
   ],
 }
 
-// The crests are a white texture over that fill, the same everywhere: the
-// fill carries the height, and their size follows only the zoom.
-const SWELL_COLOR_STOPS: ColorStop[] = [[0, 255, 255, 255, 0.6]]
+// Marks at full strength everywhere, blended into the fill (SWELL_STYLE's
+// overlay): the fill carries the height, the marks the direction and the
+// movement.
+const SWELL_COLOR_STOPS: ColorStop[] = [[0, 255, 255, 255, 1]]
 
-// Deep-water group speed is g·T / 4π ≈ 0.78 m/s per second of period: the
-// speed swell energy actually travels at. Longer-period swell moves faster.
-const GROUP_SPEED_PER_SECOND = 0.78
+// Speed follows the waves' period and height, gently: × √(period / 9 s)
+// and × √(height / 1.5 m). Deep-water group speed grows with the period
+// itself, but read that literally and a short Mediterranean sea (≈4 s)
+// crawled at a fifth of Atlantic swell's pace, where on Windy it moves at
+// about half. GROUP_SPEED_REF is the group speed of a 9 s swell (g·T / 4π),
+// the field's typical mean period. Height keeps small seas creeping and
+// big ones moving on, within HEIGHT_SPEED_MIN..MAX.
+const PERIOD_REF_S = 9
+const GROUP_SPEED_REF = 0.78 * PERIOD_REF_S
+const HEIGHT_SPEED_REF_M = 1.5
+const HEIGHT_SPEED_MIN = 0.35
+const HEIGHT_SPEED_MAX = 1.8
 
-// Many short crests across the swell, drifting slowly so it reads as sea
-// rather than air. A 10 s swell (~8 m/s) drifts at ~2.1 px/s at zoom 8 and
-// in (slower zoomed out, see particleZoom.ts).
-//
-// Same approach as the wind streaks: crests live long (10–20 s) and fade
-// slowly, so the sea doesn't twinkle; crowding is thinned and gaps refilled
-// by the engine (see CrowdGrid), which also covers swell bunching up along
-// coasts. speedContrast widens the period's effect on speed, so long-period
-// groundswell visibly outruns short wind swell (16 s vs 8 s: ~2.8× rather
-// than 2×).
+// Short crest marks across the direction of travel, as Windy's (Gulf of
+// Cadiz, sea from 296°: a steep "/"), thin, a bit longer and bolder over big
+// seas (≈4 × 1 px at 0.5 m up to ≈5 × 1.4 px from 2.5 m), each ±30% at
+// random so they don't read as hatching. As on Windy, fast long-period seas
+// smear each crest back along its travel into a striped mark fading back
+// from a crisp leading edge, up to ≈5 px (crestSmear; Atlantic drift
+// ≈0.22 px/frame), while slow short-period ones stay thin strokes (Alboran
+// ≈0.10 px/frame). Zoomed out (by zoom 7.5), as on Windy, every crest gets
+// at least a 2 px smear and the fastest up to 4.5 px, so small seas read as
+// stubby marks rather than hairlines; further out, from zoom 6, trails
+// shorten again, to 3.5 px by zoom 5. No blur: soft front edges read as
+// blurred. Measured against Windy's canvas at the same views (Windy's zoom
+// is ≈0.34 above ours). They're spread a little apart (one per 420 px²),
+// leaving Windy's gaps.
+// Drawn in overlay: a lighter, whiter shade of the fill under each (pale
+// blue on blue, pale pink on magenta; ×1.5, then 42% toward white, at most),
+// not white paint, each a little brighter or fainter than the next
+// (opacityJitter). They live only a few seconds (2.5–6 s), fading in and
+// out, so they stay spread evenly over the sea; long-lived ones drifted into
+// streams with gaps between. They drift at ≈0.1 px/frame for a 9 s, 1.5 m
+// sea (see the speed notes above), slowing down zoomed out as each pixel
+// covers more sea, but less than the wind (≈54% at zoom 6, 39% at zoom 5).
+// Zoomed out they shrink a little, to 80% of their zoom-8 size by zoom
+// 6 (but keep their line width, so they stay solid dashes like Windy's
+// rather than striped wisps), and get up to 2.5× denser (Windy's at zoom 5
+// are ≈60% and ≈2.3×, but smaller read as a dust of specks), within the
+// engine's particle cap.
 const SWELL_STYLE: ParticleStyle = {
   shape: 'crest',
-  speedScale: 0.025,
-  speedContrast: 1.5,
-  pxPerParticle: 1400,
-  minLifeFrames: 600,
-  maxLifeFrames: 1200,
-  fadeInFrames: 60,
-  fadeOutFrames: 60,
+  speedScale: 0.09,
+  pxPerParticle: 420,
+  minLifeFrames: 150,
+  maxLifeFrames: 360,
+  fadeInFrames: 40,
+  fadeOutFrames: 40,
+  widthByValue: {
+    value0: 0.5,
+    value1: 2.5,
+    width0: 1,
+    width1: 1.4,
+    crestHalf0: 1.8,
+    crestHalf1: 2.4,
+  },
+  crestSmear: {
+    fromSpeed: 0.12,
+    fullSpeed: 0.24,
+    // [zoom, minPx, maxPx]: no minimum from 8.5 in; zoomed out, stubby
+    // marks at least, and the longest trails shortening further below 6.
+    byZoom: [
+      [8.5, 0, 5],
+      [7.5, 2, 4.5],
+      [6, 2, 4.5],
+      [5, 1.5, 3.5],
+      [4, 1.2, 3],
+    ],
+    stepPx: 1,
+    fadePower: 1.2,
+  },
+  lengthJitter: 0.3,
+  opacityJitter: 0.5,
+  overlay: { strength: 0.5, whiten: 0.42 },
+  slowWhenZoomedOut: true,
+  zoomOutSpeedSlope: 0.45,
+  minZoomSize: 0.8,
+  keepWidthZoomedOut: true,
+  maxZoomedOutDensity: 2.5,
 }
 
 /**
  * The swell field, all from the forecast: the water coloured by height;
- * crests across the direction of travel, drifting at a scaled-down group
+ * crest marks across the direction of travel, drifting at a scaled-down group
  * speed set by the period; kept off land.
  */
 export function createSwellField(
@@ -160,7 +229,15 @@ export function createSwellField(
       // renormalise it so only the period sets the speed.
       const len = Math.hypot(du, dv)
       if (len < 1e-6) return { u: 0, v: 0, value: height / weight }
-      const speed = (period / weight) * GROUP_SPEED_PER_SECOND
+      const heightFactor = Math.max(
+        HEIGHT_SPEED_MIN,
+        Math.min(
+          HEIGHT_SPEED_MAX,
+          Math.sqrt(height / weight / HEIGHT_SPEED_REF_M)
+        )
+      )
+      const periodFactor = Math.sqrt(period / weight / PERIOD_REF_S)
+      const speed = GROUP_SPEED_REF * periodFactor * heightFactor
       return {
         u: (du / len) * speed,
         v: (dv / len) * speed,
