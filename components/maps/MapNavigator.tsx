@@ -482,13 +482,14 @@ export function MapNavigator({
           }
           className={cn(
             'absolute z-10 flex-row items-center gap-2 overflow-visible rounded-full px-1 py-0 shadow-sm transition-[opacity,translate,bottom] duration-200 ease-out motion-reduce:transition-none',
-            // Phones: full width, just above the spot cards / sheet.
-            'inset-x-4 bottom-(--layers-bar-bottom)',
+            // Phones: across the width (up to max-w-sm, centred), just above
+            // the spot cards / sheet.
+            'inset-x-4 bottom-(--layers-bar-bottom) mx-auto max-w-sm',
             // sm and up: at the search button's level, in the gap between it
             // and the top-right buttons (a gap clear of each), centred in
             // that gap once it's wider than the bar's max width; nothing has
             // to move for it.
-            'sm:top-4 sm:right-(--layers-bar-right) sm:bottom-auto sm:left-(--layers-bar-left) sm:mx-auto sm:max-w-md',
+            'sm:top-4 sm:right-(--layers-bar-right) sm:bottom-auto sm:left-(--layers-bar-left)',
             !showLayersBar &&
               'pointer-events-none translate-y-2 opacity-0 sm:-translate-y-2'
           )}
