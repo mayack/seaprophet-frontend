@@ -220,6 +220,7 @@ export function useMapLayer(
       engine.setField(loaded.field, frame)
       if (loaded.field.fill) {
         const created = new FieldFill(map, loaded.field, loaded.field.fill)
+        created.setDark(!lightRef.current)
         fill = created
         fillRef.current = created
         // Crests live only where the fill shows, and fade with it.
@@ -242,6 +243,7 @@ export function useMapLayer(
   useEffect(() => {
     lightRef.current = !isDark
     engineRef.current?.setLight(!isDark)
+    fillRef.current?.setDark(isDark)
   }, [isDark])
 
   useEffect(() => {

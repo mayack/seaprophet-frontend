@@ -61,9 +61,18 @@ export interface FieldFillStyle {
    * with the basemap's own hidden. Mapbox Standard picks the halo from
    * the text colour (a white or mid-grey outline in daylight), which looked
    * embossed over a colour fill; Windy uses white names with a faint dark
-   * shadow. Omitted: the basemap's labels as they are.
+   * shadow. Hiding the basemap's place labels hides its sea and ocean
+   * names too, which say nothing over a sea that's coloured by the
+   * forecast. `dark`, if given, replaces the colours on the dark map (see
+   * setDark). Omitted: the basemap's labels as they are.
    */
-  placeLabels?: { color: string; haloColor: string; haloBlur: number }
+  placeLabels?: LabelColors & { dark?: LabelColors }
+}
+
+interface LabelColors {
+  color: string
+  haloColor: string
+  haloBlur: number
 }
 
 const LAYER_IDS = ['field-fill-0', 'field-fill-1'] as const
@@ -238,6 +247,8 @@ export class FieldFill {
   // Water tiles arrived since the last render, so the coast it drew may be
   // missing pieces; re-render once the map goes idle.
   private waterTilesChanged = false
+  // Which map theme is showing, for placeLabels' colours.
+  private dark = false
   // Whether the basemap showed its own place labels before we hid them.
   private savedLabels: { importId: string; value: unknown } | null = null
   private moveEndHandler = (): void => this.request(SETTLE_FADE_MS)
@@ -291,6 +302,34 @@ export class FieldFill {
   /** The Standard basemap's import id, if the style imports one. */
   private basemapImport(): string | null {
     return this.style_()?.imports?.[0]?.id ?? null
+  }
+
+  /** The map theme changed: recolour our place labels to match it. */
+  setDark(dark: boolean): void {
+    if (dark === this.dark) return
+    this.dark = dark
+    const paint = this.labelPaint()
+    if (!paint) return
+    for (const id of LABEL_LAYERS) {
+      if (!this.map.getLayer(id)) continue
+      for (const [key, value] of Object.entries(paint)) {
+        this.map.setPaintProperty(id, key as 'text-color', value as string)
+      }
+    }
+  }
+
+  /** Paint for our place labels in the current theme, if we draw them. */
+  private labelPaint(): mapboxgl.SymbolLayerSpecification['paint'] | null {
+    const labels = this.style.placeLabels
+    if (!labels) return null
+    const colors = (this.dark && labels.dark) || labels
+    return {
+      'text-color': colors.color,
+      'text-halo-color': colors.haloColor,
+      'text-halo-width': 1,
+      'text-halo-blur': colors.haloBlur,
+      'text-emissive-strength': 1,
+    }
   }
 
   /** Show a frame, cross-fading from the current one over `fadeMs`. */
@@ -356,8 +395,8 @@ export class FieldFill {
    * without the settlement dots.
    */
   private addLabelLayers(): void {
-    const labels = this.style.placeLabels
-    if (!labels || !this.usesSlots()) return
+    const paint = this.labelPaint()
+    if (!paint || !this.usesSlots()) return
     const name: mapboxgl.ExpressionSpecification = [
       'coalesce',
       ['get', 'name_en'],
@@ -370,13 +409,6 @@ export class FieldFill {
       true,
       false,
     ]
-    const paint = {
-      'text-color': labels.color,
-      'text-halo-color': labels.haloColor,
-      'text-halo-width': 1,
-      'text-halo-blur': labels.haloBlur,
-      'text-emissive-strength': 1,
-    }
     const font = (weight: string): string[] => [
       `Inter ${weight}`,
       `Arial Unicode MS ${weight === 'Regular' ? 'Regular' : 'Bold'}`,

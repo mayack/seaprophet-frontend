@@ -77,6 +77,20 @@ export async function fetchSwellFrame(
 // and dark map.
 export const SWELL_FILL: FieldFillStyle = {
   opacity: 1,
+  // Our own place names, so the basemap's sea and ocean names go (the fill
+  // says what the sea is doing; "Alboran Sea" over it said nothing), as on
+  // the wind layer. The land isn't coloured here, so they keep the map's
+  // own look: dark on the light map, light on the dark one.
+  placeLabels: {
+    color: 'rgba(70, 74, 84, 0.95)',
+    haloColor: 'rgba(255, 255, 255, 0.9)',
+    haloBlur: 0.5,
+    dark: {
+      color: 'rgba(225, 229, 236, 0.95)',
+      haloColor: 'rgba(0, 0, 0, 0.45)',
+      haloBlur: 1,
+    },
+  },
   colorStops: [
     [0, 64, 162, 196],
     [0.5, 34, 134, 180],
