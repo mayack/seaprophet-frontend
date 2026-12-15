@@ -11,6 +11,7 @@ import Image from 'next/image'
 import { useTheme } from 'next-themes'
 import { Monitor, Moon, Sun } from 'lucide-react'
 import { toast } from 'sonner'
+import { SeaProphetLogo } from '@/components/common/SeaProphetLogo'
 import { Button, buttonVariants } from '@/components/ui/button'
 import {
   Dialog,
@@ -267,7 +268,7 @@ export function SettingsForm(): React.JSX.Element {
             ))}
           </nav>
           {/* From sm up: at the foot of the sidebar, under the tabs. */}
-          <AppVersion className="mt-auto hidden px-3 sm:block" />
+          <AppVersion className="mt-auto hidden sm:flex" />
         </aside>
 
         <div className="grid min-h-0 flex-1 overflow-y-auto p-5 sm:p-6 sm:pt-14">
@@ -424,7 +425,7 @@ export function SettingsForm(): React.JSX.Element {
               </Field>
 
               {/* Phones: the sidebar is a tab strip, so it goes here. */}
-              <AppVersion className="pt-4 text-center sm:hidden" />
+              <AppVersion className="justify-center pt-4 sm:hidden" />
             </FieldGroup>
           </div>
           <div
@@ -689,10 +690,17 @@ function PasswordEditForm({
   )
 }
 
-/** The app's version (package.json), as muted text. */
+/** The logo and the app's version (package.json), as one muted line. */
 function AppVersion({ className }: { className?: string }): React.JSX.Element {
   return (
-    <p className={cn('text-xs text-muted-foreground', className)}>
+    <p
+      className={cn(
+        'flex items-center gap-1.5 text-xs text-muted-foreground',
+        className
+      )}
+    >
+      {/* Nudged up: the mark is bottom-heavy, so centred it looks low. */}
+      <SeaProphetLogo className="h-4 shrink-0 -translate-y-0.5" />
       Version {CONFIG.version}
     </p>
   )
