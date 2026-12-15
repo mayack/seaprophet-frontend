@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { buttonVariants } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
-import { Waves } from 'lucide-react'
+import { SeaProphetLogo } from '@/components/common/SeaProphetLogo'
 import { cn } from '@/lib/utils'
 
 export default function SignIn(): React.JSX.Element {
@@ -24,10 +24,10 @@ export default function SignIn(): React.JSX.Element {
   return (
     <div className="wrapper box-border flex h-full flex-col items-center justify-center py-6">
       <div className="w-full max-w-sm space-y-8">
-        <Card>
+        <Card className="[--card-spacing:--spacing(8)]">
           <CardHeader>
             <CardTitle className="flex justify-center">
-              <Waves className="size-10" aria-hidden />
+              <SeaProphetLogo className="h-14" />
             </CardTitle>
           </CardHeader>
           <CardContent>

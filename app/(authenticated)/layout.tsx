@@ -11,6 +11,7 @@ import { Analytics } from '@/components/common/Analytics'
 import { redirect } from 'next/navigation'
 import { Toaster } from 'sonner'
 import React from 'react'
+import { siteMetadata } from '@/lib/siteMetadata'
 import { cn } from '@/lib/utils'
 
 const inter = Inter({
@@ -19,20 +20,7 @@ const inter = Inter({
   display: 'swap',
 })
 
-export const metadata: Metadata = {
-  title: 'Sea Prophet',
-  // Only signed-in pages show the logo; the sign-in page (the public
-  // layout) has no favicon. The SVG is black, or white in dark mode.
-  // Browsers without SVG favicons (Safari) take the PNG, black with a white
-  // edge so it reads on both.
-  icons: {
-    icon: [
-      { url: '/icons/icon-32.png', sizes: '32x32', type: 'image/png' },
-      { url: '/icons/icon.svg', type: 'image/svg+xml' },
-    ],
-    apple: '/icons/apple-touch-icon.png',
-  },
-}
+export const metadata: Metadata = siteMetadata
 
 // maximumScale stops iOS auto-zooming into focused fields under 16px (the
 // search input is 14px); with pinch blocked by `.no-page-zoom` there'd be no
