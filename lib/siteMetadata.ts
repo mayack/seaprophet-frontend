@@ -3,8 +3,8 @@ import type { Metadata } from 'next'
 /** The title and icons, shared by the signed-in and public root layouts. */
 export const siteMetadata: Metadata = {
   title: 'Sea Prophet',
-  // The SVG is black, or white in dark mode. Browsers without SVG favicons
-  // (Safari) take the PNG, black with a white edge so it reads on both.
+  // White on a black circle, so it reads on light and dark tab bars whatever
+  // the system theme. Browsers without SVG favicons (Safari) take the PNG.
   icons: {
     icon: [
       { url: '/icons/icon-32.png', sizes: '32x32', type: 'image/png' },
