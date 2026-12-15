@@ -699,8 +699,7 @@ function AppVersion({ className }: { className?: string }): React.JSX.Element {
         className
       )}
     >
-      {/* Nudged up: the mark is bottom-heavy, so centred it looks low. */}
-      <SeaProphetLogo className="h-4 shrink-0 -translate-y-0.5" />
+      <SeaProphetLogo className="h-4 shrink-0" />
       Version {CONFIG.version}
     </p>
   )
