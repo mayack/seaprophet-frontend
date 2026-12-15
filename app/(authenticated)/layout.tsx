@@ -21,9 +21,10 @@ const inter = Inter({
 
 export const metadata: Metadata = {
   title: 'Sea Prophet',
-  // Only signed-in pages show the logo, in black; the sign-in page (the
-  // public layout) has no favicon. Browsers without SVG favicons (Safari)
-  // take the PNG.
+  // Only signed-in pages show the logo; the sign-in page (the public
+  // layout) has no favicon. The SVG is black, or white in dark mode.
+  // Browsers without SVG favicons (Safari) take the PNG, black with a white
+  // edge so it reads on both.
   icons: {
     icon: [
       { url: '/icons/icon-32.png', sizes: '32x32', type: 'image/png' },
