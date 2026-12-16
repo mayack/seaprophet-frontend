@@ -7,7 +7,6 @@ import {
   PARTICLES_LAYER_ID,
 } from './canvasOverlayLayer'
 import { CrowdGrid } from './crowdGrid'
-import { GlobeCulling } from './globeCulling'
 import { layerBeforeId } from './mapLayerStack'
 import { zoomLook, type ZoomLook, type ZoomRow } from './particleZoom'
 
@@ -19,8 +18,7 @@ import { zoomLook, type ZoomLook, type ZoomRow } from './particleZoom'
  *
  * Particles live in GEOGRAPHIC space (lon/lat) and are advected by the
  * field each animation frame, then projected through `map.project`, so they
- * track pans/zooms and work under any projection — including globe, which
- * killed the Mapbox raster-particle attempt.
+ * track pans/zooms.
  *
  * A field picks its look (ParticleStyle): wind draws streaks, swell draws
  * short wave crests with no tail. A streak is a short tail drawn from the
@@ -76,8 +74,8 @@ const TARGET_PX_PER_FRAME_AT_8MS = 1.4
 // Random tries to place a respawning particle somewhere the field allows
 // (e.g. on water) before giving up for this frame.
 const SPAWN_TRIES = 10
-// A single frame's step longer than this is a wrap (antimeridian, globe
-// horizon), not motion: respawn rather than draw a line across the screen.
+// A single frame's step longer than this is a wrap (antimeridian), not
+// motion: respawn rather than draw a line across the screen.
 const MAX_STEP_PX = 20
 const MAX_PARTICLES = 6000
 // A particle this far past the screen edge has left the view: respawn it
@@ -359,7 +357,6 @@ export class ParticleEngine {
   // This frame's row of the style's zoom table.
   private look: ZoomLook = zoomLook(STREAK_STYLE.zoom, 8)
   private crowd = new CrowdGrid()
-  private globe: GlobeCulling
   // Segment buffers per (colour, alpha level): x0,y0,x1,y1 runs.
   private buckets: number[][] = []
   private resizeHandler = (): void => this.resize()
@@ -376,7 +373,6 @@ export class ParticleEngine {
 
   constructor(map: mapboxgl.Map) {
     this.map = map
-    this.globe = new GlobeCulling(map)
     // Drawn off-DOM, then shown through a GL layer in the map's own stack,
     // under the pins and clusters (see CanvasOverlayLayer).
     this.canvas = document.createElement('canvas')
@@ -677,7 +673,6 @@ export class ParticleEngine {
   private canOccupy(lon: number, lat: number): boolean {
     const field = this.field
     if (!field || !this.frame) return true
-    if (!this.globe.isNearSide(lon, lat)) return false
     if (this.placeAt(lon, lat) === 0) return false
     return field.sample(this.frame, lon, lat) !== null
   }
@@ -729,9 +724,7 @@ export class ParticleEngine {
     p.lat += (v * step) / 111320
     p.lon += (u * step) / (111320 * Math.max(0.1, Math.cos(latRad)))
     p.lat = Math.max(-89.9, Math.min(89.9, p.lat))
-    p.shown = this.globe.isNearSide(p.lon, p.lat)
-      ? this.placeAt(p.lon, p.lat)
-      : 0
+    p.shown = this.placeAt(p.lon, p.lat)
     if (p.shown === 0) {
       this.respawn(p)
       return false
@@ -778,7 +771,6 @@ export class ParticleEngine {
     const ctx = this.ctx
     ctx.clearRect(0, 0, this.width, this.height)
     if (!this.field || !this.frame) return
-    this.globe.update()
 
     const center = this.map.getCenter()
     const metersPerPixel =

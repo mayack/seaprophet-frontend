@@ -153,6 +153,8 @@ export function createMap(options: CreateMapOptions): mapboxgl.Map {
     center,
     zoom,
     minZoom: CONFIG.map.defaults.minZoom,
+    // Flat at every zoom. Mapbox styles default to a globe when zoomed out.
+    projection: 'mercator',
     bearing: 0,
     maxPitch: 0,
     attributionControl: false,

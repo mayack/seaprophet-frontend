@@ -61,7 +61,6 @@ function fakeMap(center: [number, number], zoom: number) {
     getZoom: () => zoom,
     getCenter: () => ({ lng: center[0], lat: center[1] }),
     getContainer: () => ({ clientWidth: W, clientHeight: H }),
-    getProjection: () => ({ name: 'mercator' }),
     project: ([lon, lat]: [number, number]) => ({
       x: ((lon + 180) / 360) * world - cx + W / 2,
       y: mercatorY(lat) * world - cy + H / 2,

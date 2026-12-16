@@ -51,7 +51,7 @@ function compile(
  * Draws a 2D canvas over the whole viewport as a Mapbox custom layer, so it
  * takes a place in the map's own layer order (under the pins and clusters)
  * instead of floating above the whole map as a DOM overlay. The canvas is
- * screen-space, so this works the same under any projection, globe included.
+ * screen-space.
  *
  * Call `map.triggerRepaint()` after drawing to the canvas; each render
  * uploads its current contents.
