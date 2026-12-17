@@ -21,7 +21,7 @@ const IDLE_TIMEOUT_MS = 5000
  * Warms the browser cache for the settings dialog's map-style thumbnails so
  * they render instantly when settings opens (they otherwise only start
  * loading on dialog mount). `getImageProps` with the SAME static imports the
- * dialog uses (see SettingsForm) yields identical optimized URLs and srcset,
+ * dialog uses (see GeneralSettings) yields identical optimized URLs and srcset,
  * so the browser picks the same candidate the dialog will.
  *
  * Loaded with `new Image()` once the page is idle, not <link rel="preload">:

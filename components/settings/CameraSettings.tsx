@@ -158,7 +158,7 @@ function ProviderRow({
  * `active` is whether the tab is showing. Settings keeps every tab mounted, so
  * this only fetches (and polls) while it is actually visible.
  */
-export function CameraHealthPanel({
+export function CameraSettings({
   active,
 }: {
   active: boolean

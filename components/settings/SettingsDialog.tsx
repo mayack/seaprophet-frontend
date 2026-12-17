@@ -1,8 +1,8 @@
 'use client'
 
 import React from 'react'
-import { SettingsForm } from '@/components/common/SettingsForm'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { SettingsForm } from './SettingsForm'
 
 interface SettingsDialogProps {
   open: boolean
