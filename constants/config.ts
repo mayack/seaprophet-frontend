@@ -10,12 +10,13 @@ import type {
   MapboxStylesConfig,
   Coordinates,
 } from '@/types/map'
-import packageJson from '@/package.json'
 import { DEFAULT_UNITS } from '@/constants/units'
 
 export const CONFIG = {
   // Single source of truth is package.json — bump `version` there only.
-  version: packageJson.version,
+  // next.config.ts passes it in: importing the file here would ship all of it,
+  // dependency list included, to the browser.
+  version: process.env.NEXT_PUBLIC_APP_VERSION || '',
   defaultTheme: 'system',
   api: {
     urls: {
