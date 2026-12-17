@@ -156,6 +156,8 @@ export function createMap(options: CreateMapOptions): mapboxgl.Map {
 
   // Keep pinch-zoom; block two-finger bearing rotation.
   map.touchZoomRotate.disableRotation()
+  // Keep arrow-key panning and +/- zoom; block Shift+arrow rotation.
+  map.keyboard.disableRotation()
   configureDragPan(map)
   configureScrollZoom(map)
   configureTouchZoom(map)
