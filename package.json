@@ -1,6 +1,6 @@
 {
   "name": "seaprophet",
-  "version": "1.15.7",
+  "version": "1.15.8",
   "private": true,
   "engines": {
     "node": ">=22"
@@ -21,7 +21,7 @@
     "cmdk": "^1.1.1",
     "embla-carousel": "^8.6.0",
     "embla-carousel-react": "^8.6.0",
-    "hls.js": "^1.5.20",
+    "hls.js": "^1.7.5",
     "jwt-decode": "^4.0.0",
     "lucide-react": "^1.93.0",
     "mapbox-gl": "^3.25.0",
