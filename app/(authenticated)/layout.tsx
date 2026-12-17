@@ -8,8 +8,8 @@ import { SpotIndexPreloader } from '@/components/common/SpotIndexPreloader'
 import { BuildRefreshGuard } from '@/components/common/BuildRefreshGuard'
 import { PreloadMapStyleThumbs } from '@/components/common/PreloadMapStyleThumbs'
 import { Analytics } from '@/components/common/Analytics'
+import { ThemedToaster } from '@/components/common/ThemedToaster'
 import { redirect } from 'next/navigation'
-import { Toaster } from 'sonner'
 import React from 'react'
 import { siteMetadata } from '@/lib/siteMetadata'
 import { cn } from '@/lib/utils'
@@ -72,7 +72,7 @@ export default async function AuthenticatedLayout({
         <ThemeProvider>
           <UserProvider initialUserData={user}>
             {children}
-            <Toaster />
+            <ThemedToaster />
           </UserProvider>
           <SpotIndexPreloader />
           <BuildRefreshGuard />
