@@ -27,13 +27,10 @@ export function useMapTheme(styleMode: MapStyleMode = 'default'): {
   mapStyle: string
   isThemeReady: boolean
 } {
-  // A forced theme (useForcedTheme, e.g. dark under the wind layer) wins;
-  // next-themes' resolvedTheme alone doesn't reflect it.
-  const { resolvedTheme, forcedTheme } = useTheme()
-  const theme = forcedTheme ?? resolvedTheme
+  const { resolvedTheme } = useTheme()
 
-  const isThemeReady = theme !== undefined
-  const isDark = theme === 'dark'
+  const isThemeReady = resolvedTheme !== undefined
+  const isDark = resolvedTheme === 'dark'
   const mapStyle = getMapStyle(isDark, styleMode)
 
   return { isDark, mapStyle, isThemeReady }
@@ -89,8 +86,6 @@ interface CreateMapOptions {
   zoom: number
   theme?: string | null
   styleMode?: MapStyleMode
-  disablePanning?: boolean
-  disableZooming?: boolean
 }
 
 function configureScrollZoom(map: mapboxgl.Map): void {
@@ -134,15 +129,7 @@ function configureDragPan(map: mapboxgl.Map): void {
 
 // Create map with theme support
 export function createMap(options: CreateMapOptions): mapboxgl.Map {
-  const {
-    container,
-    center,
-    zoom,
-    theme,
-    styleMode,
-    disablePanning,
-    disableZooming,
-  } = options
+  const { container, center, zoom, theme, styleMode } = options
 
   const isDark = theme === 'dark'
   const style = getMapStyle(isDark, styleMode)
@@ -158,31 +145,20 @@ export function createMap(options: CreateMapOptions): mapboxgl.Map {
     bearing: 0,
     maxPitch: 0,
     attributionControl: false,
-    interactive: !(disablePanning && disableZooming),
     // Mapbox fades symbols in/out on placement (cluster splits, setData, etc.).
     // Default is 300ms — disable so pins/clusters appear instantly.
     fadeDuration: 0,
-    dragPan: disablePanning ? false : CONFIG.map.interaction.dragPan,
+    dragPan: CONFIG.map.interaction.dragPan,
     dragRotate: false,
     pitchWithRotate: false,
     touchPitch: false,
-    touchZoomRotate: !disableZooming,
   })
 
-  if (disableZooming) {
-    map.scrollZoom.disable()
-    map.boxZoom.disable()
-    map.doubleClickZoom.disable()
-    map.touchZoomRotate.disable()
-  } else {
-    // Keep pinch-zoom; block two-finger bearing rotation.
-    map.touchZoomRotate.disableRotation()
-    if (!disablePanning) {
-      configureDragPan(map)
-    }
-    configureScrollZoom(map)
-    configureTouchZoom(map)
-  }
+  // Keep pinch-zoom; block two-finger bearing rotation.
+  map.touchZoomRotate.disableRotation()
+  configureDragPan(map)
+  configureScrollZoom(map)
+  configureTouchZoom(map)
 
   return map
 }

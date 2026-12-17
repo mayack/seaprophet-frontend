@@ -32,10 +32,6 @@ export class PolvoClient extends BaseApiClient {
   }
 
   async getAuthToken(): Promise<string> {
-    // Hand-rolled fetch path replaced with BaseApiClient.fetch so error
-    // handling, JSON parsing, and header construction are shared with
-    // SargoClient. Behaviour preserved: POST with no body, 401 surfaces
-    // as `Error.name === 'auth'`, anything else as `network`.
     try {
       // Polvo only issues tokens to callers holding its service key. Server-
       // only env var (no NEXT_PUBLIC_), so it never reaches the browser.

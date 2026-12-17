@@ -52,7 +52,6 @@ import {
 import { SpotSummary } from '@/api/sargo/interfaces/spot'
 import { CONFIG } from '@/constants/config'
 import { LAYOUT } from '@/constants/layout'
-import type { MapNavigatorProps } from '@/types/map'
 import { useSpotPanel } from '@/contexts/SpotPanelContext'
 import { SearchSpots } from '@/components/spot/SearchSpots'
 import { WindTimeline } from '@/components/maps/WindTimeline'
@@ -82,12 +81,7 @@ import { LayerLegend } from '@/components/maps/LayerLegend'
 import { useNowConditions } from '@/contexts/NowConditionsContext'
 import { normalizeUserUnits } from '@/constants/units'
 
-// Layer toggles in the map toolbar, in display order.
-export function MapNavigator({
-  className = '',
-  height = CONFIG.map.defaults.height,
-  initialZoom = CONFIG.map.defaults.zoom,
-}: MapNavigatorProps): React.JSX.Element {
+export function MapNavigator(): React.JSX.Element {
   const spotPanel = useSpotPanel()
   const { openSpot, isSpotOpen, closeSpot } = useSpotNavigation()
   const { userData, updateUser } = useUser()
@@ -162,7 +156,7 @@ export function MapNavigator({
     retryCount,
   } = useMapbox({
     center: mapInitCenter,
-    zoom: initialView?.zoom ?? initialZoom,
+    zoom: initialView?.zoom ?? CONFIG.map.defaults.zoom,
     showUserLocation: locationTrackingEnabled,
     skipInitialFlyTo: initialView !== null || isSpotOpen || isDirectSpotLink,
     skipAutoUserLocation: isDirectSpotLink,
@@ -450,15 +444,11 @@ export function MapNavigator({
   }, [editPositionRef, isSavingHome, userData.settings, updateUser, finishEdit])
 
   return (
-    <div style={{ height: height }} className="flex flex-col">
+    <div className="flex h-full flex-col">
       <div className="relative min-h-0 flex-1 bg-muted">
         <div
           ref={mapRef}
-          className={cn(
-            className,
-            'size-full',
-            mapTouchBlocked && 'pointer-events-none'
-          )}
+          className={cn('size-full', mapTouchBlocked && 'pointer-events-none')}
         />
 
         {homeSpotOverlay}

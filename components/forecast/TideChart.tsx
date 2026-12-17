@@ -85,14 +85,14 @@ export default function TideChart({
   // Micro-tidal seas (Baltic, Med): the extremes are just model sea-level
   // noise inside a tiny band — a tide chart is meaningless there (polvo also
   // flags this as `forecast.microTidal`). Hide the chart entirely when the
-  // whole day's range is below ~0.3 m / 1 ft.
+  // whole day's range is below 0.6 m / 2 ft.
   const microTidal = useMemo(() => {
     const heights = data
       .map((t) => t.height)
       .filter((h): h is number => Number.isFinite(h))
     if (heights.length === 0) return true
     const range = Math.max(...heights) - Math.min(...heights)
-    // 0.6m/2ft, not 0.3/1: Baltic sea-level noise spans ±0.2–0.3m (day ranges
+    // Baltic sea-level noise spans ±0.2–0.3m (day ranges
     // up to ~0.5m); the smallest genuine tidal range at our coasts is ~1.2m.
     return range < (unit === 'feet' ? 2 : 0.6)
   }, [data, unit])
@@ -162,9 +162,8 @@ export default function TideChart({
   // Heavy curve-point calculation, computed once per tide-data change.
   // Crucially, this does NOT depend on `width` — points are expressed
   // in "chart-local" coordinates (minute + Y in pixels) and the final
-  // SVG scaling translates them to render-space below. Previously this
-  // recomputed all 1441 samples on every width tick from the
-  // ResizeObserver.
+  // SVG scaling translates them to render-space below, so a resize
+  // doesn't recompute all 1441 samples.
   const curveSamples = useMemo((): Array<{ minute: number; yPos: number }> => {
     return Array.from({ length: 1441 }, (_, minute) => {
       const y = interpolateTideHeight(tideData, minute)

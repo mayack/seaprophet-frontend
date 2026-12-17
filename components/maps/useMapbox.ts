@@ -41,8 +41,6 @@ export function useMapbox(options: UseMapboxOptions = {}): UseMapboxReturn {
     center = CONFIG.map.defaults.center,
     zoom = CONFIG.map.defaults.zoom,
     showUserLocation = false,
-    disablePanning = false,
-    disableZooming = false,
     onSpotClick,
     skipInitialFlyTo = false,
     skipAutoUserLocation = false,
@@ -662,8 +660,6 @@ export function useMapbox(options: UseMapboxOptions = {}): UseMapboxReturn {
         zoom: initialZoomRef.current,
         theme: initTheme,
         styleMode,
-        disablePanning,
-        disableZooming,
       })
 
       mapInstance.current = map

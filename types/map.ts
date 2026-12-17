@@ -18,26 +18,11 @@ export type LocationState =
 // Base map style: theme-driven light/dark, or satellite imagery.
 export type MapStyleMode = 'default' | 'satellite'
 
-// Base map interfaces
-export interface BaseMapProps {
+export interface UseMapboxOptions {
   /** Map center coordinates [longitude, latitude] */
   center?: Coordinates
   /** Initial zoom level */
   zoom?: number
-  /** CSS class name for styling */
-  className?: string
-  /** Map container height */
-  height?: string
-}
-
-export interface MapInteractionProps {
-  /** Disable map panning */
-  disablePanning?: boolean
-  /** Disable map zooming */
-  disableZooming?: boolean
-}
-
-export interface UseMapboxOptions extends BaseMapProps, MapInteractionProps {
   /** Show user location marker */
   showUserLocation?: boolean
   /** Soft-navigate to a spot when its marker is clicked */
@@ -52,11 +37,6 @@ export interface UseMapboxOptions extends BaseMapProps, MapInteractionProps {
   skipAutoUserLocation?: boolean
   /** Base map style: theme-driven light/dark (default) or satellite. */
   styleMode?: MapStyleMode
-}
-
-export interface MapNavigatorProps extends BaseMapProps {
-  /** Initial zoom level (renamed from zoom for clarity) */
-  initialZoom?: number
 }
 
 export interface UseMapboxReturn {
@@ -92,8 +72,6 @@ export interface MapDefaults {
   zoom: number
   /** Furthest the user can zoom out (keeps the whole-world view out of reach). */
   minZoom: number
-  /** Default container height */
-  height: string
 }
 
 export interface MapLocationConfig {
@@ -155,10 +133,6 @@ export interface MapInteractionConfig {
 export interface MapUIConfig {
   /** Loading indicator text */
   loadingText: string
-  /** Loading icon configuration */
-  loadingIcon: {
-    size: number
-  }
 }
 
 export interface MapboxStylesConfig {
@@ -182,8 +156,6 @@ export interface MapUserMarkerConfig {
 export interface MapMarkersConfig {
   /** Spot marker size in px (fixed; does not scale with zoom). */
   size: number
-  /** Webcam glyph size in px inside the marker hit area. */
-  webcamIconSize: number
 }
 
 export interface MapClustersConfig {

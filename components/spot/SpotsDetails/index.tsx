@@ -49,9 +49,6 @@ export function SpotDetailHeader({
     setIsToggling(true)
     try {
       const result = await toggleFavorite(spotId)
-      // M6: toggleFavorite now returns a discriminated union — narrow on
-      // `success` alone so the `else` branch correctly sees the error
-      // shape. `user` is always populated on success.
       if (result.success) {
         updateUser({ settings: result.user.settings })
         router.refresh()

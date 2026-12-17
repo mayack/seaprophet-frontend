@@ -129,7 +129,8 @@ export function useMapLayer(
   // part of every frame's URL and cache key, so a rebuild never mixes in
   // frames of the last one.
   const versionsRef = useRef<Partial<Record<MapLayer, string>>>({})
-  // Guards against a slow frame fetch landing after the user scrubbed on.
+  // The frame the timeline is on, always in step with bandIndex. Guards
+  // against a slow frame fetch landing after the user scrubbed on.
   const wantedFrameRef = useRef(0)
   // Read when an engine is created, so one made while suspended starts paused.
   const suspendedRef = useRef(suspended)
@@ -239,19 +240,18 @@ export function useMapLayer(
     const { playIntervalMs } = SOURCES[layer]
     const count = times.length
     const timer = setInterval(() => {
-      setBandIndexState((current) => {
-        // Loop within the visible window: past the end, jump back to "Now".
-        const next = current + 1 > count - 1 ? minBandIndex : current + 1
-        wantedFrameRef.current = next
-        void loadFrame(layer, next).then((frame) => {
-          if (frame && wantedFrameRef.current === next) {
-            engineRef.current?.setFrame(frame, playIntervalMs)
-            // Over the whole tick, so the colours never stop moving: the next
-            // hour morphs on from wherever this one got to.
-            fillRef.current?.setFrame(frame, playIntervalMs)
-          }
-        })
-        return next
+      // Loop within the visible window: past the end, jump back to "Now".
+      const following = wantedFrameRef.current + 1
+      const next = following > count - 1 ? minBandIndex : following
+      wantedFrameRef.current = next
+      setBandIndexState(next)
+      void loadFrame(layer, next).then((frame) => {
+        if (frame && wantedFrameRef.current === next) {
+          engineRef.current?.setFrame(frame, playIntervalMs)
+          // Over the whole tick, so the colours never stop moving: the next
+          // hour morphs on from wherever this one got to.
+          fillRef.current?.setFrame(frame, playIntervalMs)
+        }
       })
     }, playIntervalMs)
     return (): void => clearInterval(timer)

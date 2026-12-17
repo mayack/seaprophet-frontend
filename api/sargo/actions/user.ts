@@ -13,7 +13,11 @@ import {
   applyMultiviewMutation,
   type MultiviewMutation,
 } from '@/lib/multiviews'
-import { readSargoOptions, mergeSargoOptions } from '../cookies'
+import {
+  mergeSargoOptions,
+  readSargoOptions,
+  writeSargoOptions,
+} from '../cookies'
 import { getStringField } from '@/lib/formData'
 
 function formActionError(
@@ -95,9 +99,11 @@ export async function updatePassword(
 
     // Strapi rotates the JWT on password change. Persist the new token so
     // the old one (which technically still works until it expires) is
-    // replaced in the user's session, and refresh the cached user options
-    // cookie if the controller returned a sanitized user payload.
+    // replaced in the user's session.
     if (response?.jwt) {
+      // The user snapshot is signed together with the JWT, so read it while
+      // the old token is still set, then sign it again for the new one.
+      const snapshot = await readSargoOptions()
       const cookieStore = await cookies()
       cookieStore.set({
         name: CONFIG.api.tokens.sargo.key,
@@ -105,14 +111,7 @@ export async function updatePassword(
         ...CONFIG.api.tokens.sargo.options,
       })
 
-      if (response.user?.username) {
-        await mergeSargoOptions({
-          id: response.user.id,
-          username: response.user.username,
-          email: response.user.email,
-          settings: response.user.settings,
-        })
-      }
+      if (snapshot) await writeSargoOptions(snapshot, response.jwt)
     }
 
     revalidatePath('/', 'layout')
@@ -129,7 +128,7 @@ export async function updatePassword(
 
 // Accepts the full settings object from the client (which already knows the
 // current state via UserContext) so we can skip the read-before-write
-// getCurrentUser() round-trip that previously doubled the latency of every
+// getCurrentUser() round-trip, which would double the latency of every
 // unit toggle. The client is responsible for merging the new units into the
 // existing settings before calling this.
 export async function updateUserSettings(settings: UserSettings) {
@@ -193,7 +192,7 @@ export async function updateUserSettings(settings: UserSettings) {
 // Within a single Next.js server instance this map serializes a user's writes
 // so the second awaits the first before reading current state. Multi-instance
 // deployments still race — that needs a backend fix (dedicated endpoint or
-// optimistic concurrency on the settings field). See M6 in the bug log.
+// optimistic concurrency on the settings field).
 const userMutationLocks = new Map<string, Promise<unknown>>()
 
 async function runWithUserLock<T>(

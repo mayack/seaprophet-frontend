@@ -16,10 +16,9 @@ const RETRY_DELAY_MS = 1500
  * already fetched, so it opens the panel the moment the segment hydrates — no
  * second client round-trip.
  *
- * (It used to be split into a layout-level hydrator plus a cache "primer" in
- * the page; the page sits inside the segment's Suspense boundary, which React
- * hydrates after the layout's effects, so the hydrator always missed the cache
- * and fetched the spot again before the panel could even start loading.)
+ * Keep it in the segment, not the layout: the page sits inside the segment's
+ * Suspense boundary, which React hydrates after the layout's effects, so a
+ * layout-level version would run before the spot is here and fetch it again.
  *
  * `spot` is null when the server couldn't resolve it: `notFound` says it
  * doesn't exist; otherwise it was a transient Sargo failure and we retry from

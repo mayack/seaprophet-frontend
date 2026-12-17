@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { cookies } from 'next/headers'
+import { getCurrentUser } from '@/api/sargo/session'
 import { CONFIG } from '@/constants/config'
 
 const TIMEOUT_MS = CONFIG.webcam.proxyTimeoutMs
@@ -91,12 +91,10 @@ function isUrlAllowed(rawUrl: string): {
 }
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
-  // Gate access: require the Sargo session cookie to be present.
-  // We don't verify the token here (that's handled elsewhere); we just
-  // refuse anonymous traffic so this isn't an open SSRF endpoint.
-  const cookieStore = await cookies()
-  const sargoToken = cookieStore.get(CONFIG.api.tokens.sargo.key)?.value
-  if (!sargoToken) {
+  // `/api/*` skips the auth proxy, so check the session here like every other
+  // route. It reads the signed snapshot, so segments normally cost no request.
+  const user = await getCurrentUser()
+  if (!user) {
     return NextResponse.json(
       { error: 'forbidden' },
       { status: 403, headers: corsHeaders() }
@@ -113,17 +111,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     )
   }
 
-  let decodedUrl: string
-  try {
-    decodedUrl = decodeURIComponent(url)
-  } catch {
-    return NextResponse.json(
-      { error: 'invalid_url' },
-      { status: 400, headers: corsHeaders() }
-    )
-  }
-
-  const urlCheck = isUrlAllowed(decodedUrl)
+  // `searchParams.get` has already decoded it. Decoding again would corrupt
+  // signed URLs (an escaped `+` in a token would reach the CDN as a space).
+  const urlCheck = isUrlAllowed(url)
   if (!urlCheck.ok) {
     return NextResponse.json(
       { error: 'forbidden' },
@@ -156,7 +146,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       headers['Origin'] = new URL(referer).origin
     }
 
-    const res = await fetch(decodedUrl, {
+    const res = await fetch(url, {
       headers,
       signal: controller.signal,
       // Prevent following redirects to non-allowlisted hosts.
@@ -184,10 +174,10 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     const contentType =
       res.headers.get('content-type') || 'application/octet-stream'
 
-    if (contentType.includes('mpegurl') || decodedUrl.includes('.m3u8')) {
+    if (contentType.includes('mpegurl') || url.includes('.m3u8')) {
       const text = await res.text()
       const proxyBase = '/api/proxy'
-      const rewritten = rewriteM3u8Urls(text, decodedUrl, proxyBase, referer)
+      const rewritten = rewriteM3u8Urls(text, url, proxyBase, referer)
       return new NextResponse(rewritten, {
         headers: { 'Content-Type': contentType, ...corsHeaders() },
       })

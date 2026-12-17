@@ -20,7 +20,7 @@ export function MapLayoutShell({
           <SpotPanelProvider>
             <SpotDocumentTitle />
             <MapShellFrame>
-              <MapNavigator height="100%" />
+              <MapNavigator />
               {children}
               <SpotBox />
             </MapShellFrame>

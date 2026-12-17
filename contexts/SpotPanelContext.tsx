@@ -32,9 +32,6 @@ interface SpotPanelContextValue {
   /** Mobile bottom-sheet snap — used to gate map touch when expanded. */
   mobileSheetSnap: SpotSheetSnap
   setMobileSheetSnap: (value: SpotSheetSnap) => void
-  /** True once the panel enter animation has finished. */
-  isPanelPresented: boolean
-  setIsPanelPresented: (value: boolean) => void
   registerMapReset: (api: MapResetApi | null) => void
   clearMapFocus: () => void
   clearPanelState: () => void
@@ -53,7 +50,6 @@ export function SpotPanelProvider({
   )
   const [mobileSheetSnap, setMobileSheetSnap] =
     useState<SpotSheetSnap>('closed')
-  const [isPanelPresented, setIsPanelPresented] = useState(false)
 
   const mapResetRef = useRef<MapResetApi | null>(null)
   const resetFrameRef = useRef<number | null>(null)
@@ -74,7 +70,6 @@ export function SpotPanelProvider({
     setActiveSpot(null)
     setMobileBottomInset(null)
     setMobileSheetSnap('closed')
-    setIsPanelPresented(false)
   }, [])
 
   const value = useMemo(
@@ -85,8 +80,6 @@ export function SpotPanelProvider({
       setMobileBottomInset,
       mobileSheetSnap,
       setMobileSheetSnap,
-      isPanelPresented,
-      setIsPanelPresented,
       registerMapReset,
       clearMapFocus,
       clearPanelState,
@@ -95,7 +88,6 @@ export function SpotPanelProvider({
       activeSpot,
       mobileBottomInset,
       mobileSheetSnap,
-      isPanelPresented,
       registerMapReset,
       clearMapFocus,
       clearPanelState,

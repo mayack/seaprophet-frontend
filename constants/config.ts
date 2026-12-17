@@ -35,7 +35,6 @@ export const CONFIG = {
         },
         spots: {
           list: '/api/spots',
-          detail: (id: number) => `/api/spots/${id}`,
           searchIndex: '/api/spots/search-index',
         },
         camObserver: {
@@ -89,7 +88,6 @@ export const CONFIG = {
           maxAge: 30 * 60, // 30 minutes - increased from 5 minutes to prevent edge function issues
         },
       },
-      // Simplified: only cache duration for in-memory storage
       polvo: {
         cacheDuration: 15 * 60, // 15 minutes in seconds
       },
@@ -144,13 +142,11 @@ export const CONFIG = {
     },
     maxResults: 12,
   },
-  // Enhanced map configuration with proper typing
   map: {
     defaults: {
       center: [-9.356267, 39.368892] as Coordinates, // Portugal
       zoom: 11,
       minZoom: 4,
-      height: '100%',
     } satisfies MapDefaults,
     location: {
       maxRetries: 3,
@@ -197,9 +193,6 @@ export const CONFIG = {
     } satisfies MapInteractionConfig,
     ui: {
       loadingText: 'Scanning...',
-      loadingIcon: {
-        size: 16,
-      },
     } satisfies MapUIConfig,
     // User-location marker retry behaviour in useMapbox.
     userMarker: {
@@ -208,7 +201,6 @@ export const CONFIG = {
     } satisfies MapUserMarkerConfig,
     markers: {
       size: 50,
-      webcamIconSize: 50,
     } satisfies MapMarkersConfig,
     clusters: {
       minPoints: 2,
@@ -217,7 +209,6 @@ export const CONFIG = {
       textSize: 16,
     } satisfies MapClustersConfig,
   } satisfies MapConfig,
-  // Enhanced Mapbox configuration
   mapbox: {
     styles: {
       light: 'mapbox://styles/mayack/cmchapi2w007h01sba9v1edwl',

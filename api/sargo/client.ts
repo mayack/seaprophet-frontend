@@ -31,11 +31,9 @@ export class SargoClient extends BaseApiClient {
     const sargoToken = cookieStore.get(CONFIG.api.tokens.sargo.key)?.value
 
     // Authenticated endpoints must NOT silently fall back to an
-    // unauthenticated request. The old behaviour returned the bare
-    // headers and let Strapi reject with 401 — but for endpoints that
-    // happen to allow anonymous access (or worse, write endpoints that
-    // were misconfigured to allow it) that masked auth bugs. Fail fast
-    // here so callers see an explicit auth error.
+    // unauthenticated request: an endpoint that happens to allow anonymous
+    // access would mask the auth bug. Fail fast here so callers see an
+    // explicit auth error.
     if (!sargoToken || typeof sargoToken !== 'string') {
       throw createError('Missing auth token', 'auth')
     }
@@ -89,8 +87,7 @@ export class SargoClient extends BaseApiClient {
 
     // Strapi's users-permissions change-password controller responds with
     // a fresh JWT (and the sanitized user). Callers need both so they can
-    // rotate the auth cookie — old behaviour dropped the JWT, leaving the
-    // pre-change token live in the cookie indefinitely.
+    // rotate the auth cookie.
     return this.fetch<UserAuthResponse>(
       CONFIG.api.endpoints.sargo.auth.changePassword,
       {
@@ -108,8 +105,7 @@ export class SargoClient extends BaseApiClient {
   // (per-user Authorization header makes that unsafe).
   //
   // Errors are propagated so callers can distinguish 401 (Error with
-  // name === 'auth') from network failures. Previously this swallowed all
-  // errors and returned null, which made auth/network indistinguishable.
+  // name === 'auth') from network failures.
   async getCurrentUser(): Promise<User | null> {
     const headers = await this.getHeaders()
 

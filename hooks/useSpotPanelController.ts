@@ -9,7 +9,10 @@ import {
   type RefObject,
 } from 'react'
 import { useSpotPanel } from '@/contexts/SpotPanelContext'
-import { useSpotNavigation } from '@/hooks/useSpotNavigation'
+import {
+  useSpotHistorySync,
+  useSpotNavigation,
+} from '@/hooks/useSpotNavigation'
 import { useBreakpoint } from '@/hooks/useBreakpoint'
 import { useMobileSpotSheet } from '@/hooks/useMobileSpotSheet'
 import {
@@ -41,7 +44,9 @@ export function useSpotPanelController({
   >['onPeekPanelPointerDown']
   sheetStyle: ReturnType<typeof useMobileSpotSheet>['sheetStyle']
 } {
-  const spotPanel = useSpotPanel()
+  const { mobileSheetSnap, setMobileSheetSnap, setMobileBottomInset } =
+    useSpotPanel()
+  useSpotHistorySync()
   const { isSpotOpen, closeSpot } = useSpotNavigation()
   const { isSpotPanelDesktop: isDesktop, width: viewportWidth } =
     useBreakpoint()
@@ -66,16 +71,12 @@ export function useSpotPanelController({
 
   const handleSnapChange = useCallback(
     (snap: SpotSheetSnap): void => {
-      spotPanel.setMobileSheetSnap(snap)
-      spotPanel.setMobileBottomInset(
+      setMobileSheetSnap(snap)
+      setMobileBottomInset(
         snap === 'closed' ? null : getMobileBottomInset(snap, viewportWidth)
       )
     },
-    [
-      spotPanel.setMobileBottomInset,
-      spotPanel.setMobileSheetSnap,
-      viewportWidth,
-    ]
+    [setMobileBottomInset, setMobileSheetSnap, viewportWidth]
   )
 
   const { snap, onHeaderPointerDown, onPeekPanelPointerDown, sheetStyle } =
@@ -94,17 +95,13 @@ export function useSpotPanelController({
   }, [isMobile, sheetDragEnabled, handleSnapChange])
 
   useEffect(() => {
-    spotPanel.setIsPanelPresented(isSpotOpen && entered)
-  }, [isSpotOpen, entered, spotPanel.setIsPanelPresented])
-
-  useEffect(() => {
     if (!isSpotOpen || isDesktop) {
-      spotPanel.setMobileBottomInset(null)
+      setMobileBottomInset(null)
       return
     }
 
     const syncInset = (): void => {
-      handleSnapChange(spotPanel.mobileSheetSnap)
+      handleSnapChange(mobileSheetSnap)
     }
 
     syncInset()
@@ -114,9 +111,8 @@ export function useSpotPanelController({
     isSpotOpen,
     isDesktop,
     handleSnapChange,
-    spotPanel.mobileSheetSnap,
-    spotPanel.setMobileBottomInset,
-    viewportWidth,
+    mobileSheetSnap,
+    setMobileBottomInset,
   ])
 
   useEffect(() => {
