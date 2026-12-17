@@ -1,12 +1,5 @@
 export type HeightBand =
-  | 'flat'
-  | 'ankle'
-  | 'knee'
-  | 'waist'
-  | 'chest'
-  | 'head'
-  | 'overhead'
-  | 'double'
+  'flat' | 'ankle' | 'knee' | 'waist' | 'chest' | 'head' | 'overhead' | 'double'
 
 export type WindFeel = 'clean' | 'textured' | 'blown'
 

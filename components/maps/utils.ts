@@ -347,8 +347,7 @@ export function createUserLocationMarker(
     setLocation(next: { latitude: number; longitude: number }): void {
       current = next
       const source = map.getSource(USER_LOCATION_SOURCE_ID) as
-        | mapboxgl.GeoJSONSource
-        | undefined
+        mapboxgl.GeoJSONSource | undefined
       source?.setData(toFeature())
     },
     getLngLat(): { lat: number; lng: number } {

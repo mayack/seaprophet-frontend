@@ -11,8 +11,7 @@ import type { FieldSample } from './particleEngine'
  * default 1). Colour and alpha blend smoothly between stops.
  */
 export type FillStop =
-  | [number, number, number, number]
-  | [number, number, number, number, number]
+  [number, number, number, number] | [number, number, number, number, number]
 
 /** An area of the map in longitude and normalised Web Mercator y. */
 export interface Extent {

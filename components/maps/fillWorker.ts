@@ -24,8 +24,7 @@ export interface FillRequest {
 }
 
 export type FillResponse =
-  | { id: number; grid: FillValues }
-  | { id: number; error: string }
+  { id: number; grid: FillValues } | { id: number; error: string }
 
 let field: { key: string; built: Promise<SampledField> } | null = null
 

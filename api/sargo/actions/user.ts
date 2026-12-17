@@ -30,9 +30,7 @@ function formActionError(
 }
 
 export type UpdateUsernameState =
-  | { success: true; username: string }
-  | { error: string }
-  | null
+  { success: true; username: string } | { error: string } | null
 
 export async function updateUsername(
   _prevState: UpdateUsernameState,

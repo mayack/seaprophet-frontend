@@ -8,8 +8,7 @@ import type { CamHealthState } from '../interfaces/camHealth'
 import { withPolvoAuth } from '../withPolvoAuth'
 
 export type CamHealthResponse =
-  | { success: true; state: CamHealthState }
-  | { success: false; error: string }
+  { success: true; state: CamHealthState } | { success: false; error: string }
 
 /**
  * Dev mode only, checked here as well as in the UI: a run costs a few minutes

@@ -171,8 +171,7 @@ function expandCluster(
   if (!Number.isFinite(clusterId)) return
 
   const source = map.getSource(SPOTS_SOURCE_ID) as
-    | mapboxgl.GeoJSONSource
-    | undefined
+    mapboxgl.GeoJSONSource | undefined
   if (!source) return
 
   const geometry = feature.geometry
@@ -489,8 +488,7 @@ function ensureSpotsRepaintListener(map: mapboxgl.Map): void {
 
 function pushSpotLayerData(map: mapboxgl.Map): void {
   const source = map.getSource(SPOTS_SOURCE_ID) as
-    | mapboxgl.GeoJSONSource
-    | undefined
+    mapboxgl.GeoJSONSource | undefined
   if (!source) return
 
   const signature = spotDataSignature(lastSpotsForLayers)
@@ -621,8 +619,7 @@ export function attachSpotLayerInteractions(
     if (!Number.isFinite(clusterId) || !Number.isFinite(pointCount)) return
 
     const source = map.getSource(SPOTS_SOURCE_ID) as
-      | mapboxgl.GeoJSONSource
-      | undefined
+      mapboxgl.GeoJSONSource | undefined
     if (!source) return
 
     activeClusterHoverId = clusterId

@@ -79,8 +79,7 @@ export async function ensureHomeSpotLayer(
   })
 
   const source = map.getSource(HOME_SPOT_SOURCE_ID) as
-    | mapboxgl.GeoJSONSource
-    | undefined
+    mapboxgl.GeoJSONSource | undefined
   if (source) {
     source.setData(homeFeature(location))
   } else {
@@ -116,8 +115,7 @@ export function updateHomeSpotPosition(
   latitude: number
 ): void {
   const source = map.getSource(HOME_SPOT_SOURCE_ID) as
-    | mapboxgl.GeoJSONSource
-    | undefined
+    mapboxgl.GeoJSONSource | undefined
   source?.setData(homeFeature({ longitude, latitude }))
 }
 

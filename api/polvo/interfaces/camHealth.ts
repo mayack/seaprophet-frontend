@@ -4,11 +4,7 @@
 
 /** Where a cam's check failed: resolving the page, or a step of playback. */
 export type CamHealthStage =
-  | 'resolve'
-  | 'playlist'
-  | 'variant'
-  | 'segment'
-  | 'cors'
+  'resolve' | 'playlist' | 'variant' | 'segment' | 'cors'
 
 export interface CamHealthCheck {
   id: string

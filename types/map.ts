@@ -13,12 +13,7 @@ export type Coordinates = [longitude: number, latitude: number]
 
 // Location state management
 export type LocationState =
-  | 'idle'
-  | 'loading'
-  | 'centered'
-  | 'off-center'
-  | 'error'
-  | 'permission-denied'
+  'idle' | 'loading' | 'centered' | 'off-center' | 'error' | 'permission-denied'
 
 // Base map style: theme-driven light/dark, or satellite imagery.
 export type MapStyleMode = 'default' | 'satellite'
