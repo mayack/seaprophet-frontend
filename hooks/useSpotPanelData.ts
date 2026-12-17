@@ -93,6 +93,13 @@ export function useSpotPanelData(spot: ActiveSpot | null): SpotPanelDataState {
   const [loadNonce, setLoadNonce] = useState(0)
 
   // Layout effect so a cached panel renders before paint (no loader flash).
+  //
+  // Every load clears its result when it ends (panel closed, other spot,
+  // retry). Kept, closing a panel and reopening the same spot hours later
+  // showed the old payload at once (its id still matched), and when the fresh
+  // one arrived ForecastContainer kept the old days it had mounted with:
+  // yesterday's forecast under a fresh timestamp. Within the cache TTL the next
+  // run restores the result from panelCache before paint.
   useLayoutEffect(() => {
     if (spotId === null) return
     const { spot: target, units, devMode } = latestRef.current
@@ -101,7 +108,7 @@ export function useSpotPanelData(spot: ActiveSpot | null): SpotPanelDataState {
     const cached = readPanelCache(cacheKey)
     if (cached) {
       setResolved({ id: spotId, outcome: { status: 'loaded', data: cached } })
-      return
+      return (): void => setResolved(null)
     }
 
     const controller = new AbortController()
@@ -149,6 +156,7 @@ export function useSpotPanelData(spot: ActiveSpot | null): SpotPanelDataState {
     return (): void => {
       controller.abort()
       if (retryTimer !== undefined) clearTimeout(retryTimer)
+      setResolved(null)
     }
   }, [spotId, loadNonce])
 
