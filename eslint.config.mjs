@@ -6,7 +6,14 @@ const eslintConfig = [
   ...nextVitals,
   ...nextTs,
   {
-    ignores: ['.next/**', 'out/**', 'build/**', 'next-env.d.ts'],
+    ignores: [
+      '.next/**',
+      // Netlify's build downloads its own tools here.
+      '.netlify/**',
+      'out/**',
+      'build/**',
+      'next-env.d.ts',
+    ],
   },
   {
     rules: {
