@@ -1,5 +1,7 @@
 [build]
-command = "pnpm run build"
+# A lint error or failing test stops the deploy, and the live site stays as it
+# was. `next build` checks the types itself.
+command = "pnpm lint && pnpm test && pnpm build"
 publish = ".next"
 
 [build.environment]

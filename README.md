@@ -41,14 +41,19 @@ SESSION_COOKIE_SECRET=
 
 ## Scripts
 
-| Command             | What it does                 |
-| ------------------- | ---------------------------- |
-| `pnpm dev`          | Start the development server |
-| `pnpm build`        | Build for production         |
-| `pnpm lint`         | Run ESLint                   |
-| `pnpm test`         | Run the tests                |
-| `pnpm format`       | Format everything (Prettier) |
-| `pnpm format:check` | Check formatting, no changes |
+| Command             | What it does                    |
+| ------------------- | ------------------------------- |
+| `pnpm dev`          | Start the development server    |
+| `pnpm build`        | Build for production            |
+| `pnpm lint`         | Run ESLint                      |
+| `pnpm test`         | Run the tests                   |
+| `pnpm format`       | Format everything (Prettier)    |
+| `pnpm format:check` | Check formatting, no changes    |
+| `pnpm typecheck`    | Check the types                 |
+| `pnpm check`        | Run every check, as GitHub does |
+
+GitHub runs every check on each push to `main` and each pull request. Netlify
+also runs lint and tests before building, so a failure stops the deploy.
 
 ## Project structure
 
