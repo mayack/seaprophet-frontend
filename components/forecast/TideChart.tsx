@@ -242,7 +242,9 @@ export default function TideChart({
     return <Skeleton className={cn('h-24 w-full', className)} />
   }
 
-  const getTextPosition = (x: number): { x: number; anchor: string } => {
+  const getTextPosition = (
+    x: number
+  ): { x: number; anchor: 'start' | 'middle' | 'end' } => {
     const MARGIN = 30
     const leftEdge = PADDING.left + MARGIN
     const rightEdge = width - PADDING.right - MARGIN
