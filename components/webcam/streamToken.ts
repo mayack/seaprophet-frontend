@@ -6,8 +6,11 @@ import type { ResolvedStream } from './streamUrl'
 export interface StreamToken {
   /** The URL with the newest token params, where it already carries them. */
   apply: (url: string) => string
-  /** Get a new token now. False when the provider didn't give one. */
-  renew: () => Promise<boolean>
+  /**
+   * Get a new token now. Returns the new stream URL, or null when the
+   * provider didn't give one.
+   */
+  renew: () => Promise<string | null>
   stop: () => void
 }
 
@@ -34,15 +37,15 @@ export function createStreamToken({
   let params: URLSearchParams | null = null
   let timer: ReturnType<typeof setInterval> | null = null
 
-  const renew = async (): Promise<boolean> => {
+  const renew = async (): Promise<string | null> => {
     const next = await resolveFresh()
-    if ('error' in next) return false
+    if ('error' in next) return null
     try {
       params = new URL(next.url).searchParams
     } catch {
       // Keep the previous token rather than dropping to none.
     }
-    return true
+    return next.url
   }
 
   // The cache TTL is passed in because a refresh does NOT get a freshly

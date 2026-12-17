@@ -20,6 +20,8 @@ const { players, FakeHls } = vi.hoisted(() => {
     static isSupported = (): boolean => FakeHls.supported
     static Events = { MANIFEST_PARSED: 'manifest', ERROR: 'error' }
     static ErrorTypes = { NETWORK_ERROR: 'networkError' }
+    /** The stream's qualities: none until its playlist has loaded. */
+    levels: object[] = []
     listeners: Record<string, (event: string, data?: object) => void> = {}
     loadSource = vi.fn()
     attachMedia = vi.fn()
@@ -68,6 +70,7 @@ const fire = async (event: string): Promise<void> => {
   await tick()
 }
 const startPlaying = async (): Promise<void> => {
+  player().levels = [{}]
   act(() => player().listeners.manifest('manifest'))
   await tick()
   await fire('playing')
@@ -186,6 +189,25 @@ describe('WebcamViewer', () => {
     cleanup()
     await tick(10 * 60_000)
     expect(fetchWebcamUrl).toHaveBeenCalledTimes(3)
+  })
+
+  it('loads a new link when the first one is refused, once', async () => {
+    const url = (token: string): string =>
+      `https://stream.surftotal.com/cam.m3u8?token=${token}`
+    const refused = { response: { code: 401 }, details: 'manifestLoadError' }
+    answer(url('one'), url('two'))
+    await show([SURFTOTAL])
+    await fail({ ...refused, url: url('one') })
+    expect(player().loadSource).toHaveBeenLastCalledWith(url('two'))
+    expect(player().startLoad).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+
+    // Refused again: say so, and stop asking.
+    await fail({ ...refused, url: url('two') })
+    expect(screen.getByText('Failed to load stream')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
+    await tick(10 * 60_000)
+    expect(fetchWebcamUrl).toHaveBeenCalledTimes(2)
   })
 
   it('stops renewing the token once the camera has failed', async () => {

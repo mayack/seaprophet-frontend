@@ -42,7 +42,7 @@ function attachHlsJs({
   onReady,
   onFail,
 }: PlayerOptions): () => void {
-  const playlistUrl = proxiedUrl(streamUrl, config.referer)
+  let playlistUrl = proxiedUrl(streamUrl, config.referer)
   const name = config.name ?? 'stream'
 
   const hls = new Hls({
@@ -96,10 +96,17 @@ function attachHlsJs({
   let recovered = false
   const recover = async (): Promise<void> => {
     recovered = true
-    const renewed = await token.renew()
+    const renewedUrl = await token.renew()
     if (isStale()) return
-    if (renewed) hls.startLoad()
-    else onFail('Stream unavailable')
+    if (!renewedUrl) {
+      onFail('Stream unavailable')
+      return
+    }
+    playlistUrl = proxiedUrl(renewedUrl, config.referer)
+    // Refused before the playlist ever loaded, there is nothing to resume:
+    // startLoad would request nothing and leave the viewer loading forever.
+    if (hls.levels.length === 0) hls.loadSource(playlistUrl)
+    else hls.startLoad()
   }
 
   // A drop mid-playback gets one reload; playing again earns another.
