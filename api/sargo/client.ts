@@ -3,7 +3,8 @@ import { CONFIG } from '@/constants/config'
 import { createError } from '@/utils/error'
 import { cookies } from 'next/headers'
 import { User, UserAuthResponse, UserSettings } from './interfaces/user'
-import { Spot } from './interfaces/spot'
+import type { Spot } from './interfaces/spot'
+import { parseSpot } from './parseSpot'
 import type { SubmitCamObserverReportInput } from './interfaces/camObserver'
 
 // Strapi populate chain for the full municipality → country location tree.
@@ -124,37 +125,42 @@ export class SargoClient extends BaseApiClient {
   //
   // Throws on failure (via BaseApiClient) like every other method, so callers
   // get a consistent error contract — the action layer maps it to a response.
-  async getSpot(id: number, isPublic = true): Promise<Spot> {
+  //
+  // Looked up by `spot_id` through the list endpoint: Strapi 5's detail
+  // endpoint doesn't take a numeric id. Null when there is no such spot.
+  async getSpot(id: number, isPublic = true): Promise<Spot | null> {
     const queryParams = new URLSearchParams({
+      'filters[spot_id][$eq]': String(id),
       [POPULATE_FULL_LOCATION]: 'true',
       'populate[webcam]': 'true',
     }).toString()
 
-    const endpoint = `${CONFIG.api.endpoints.sargo.spots.detail(id)}?${queryParams}`
+    const endpoint = `${CONFIG.api.endpoints.sargo.spots.list}?${queryParams}`
     const headers = await this.getHeaders(isPublic)
 
-    const response = await this.fetch<{ data: Spot }>(endpoint, {
+    const response = await this.fetch<{ data: unknown[] }>(endpoint, {
       init: {
         headers,
         next: { revalidate: 3600 },
       },
     })
-    return response.data
+    return parseSpot(response.data[0])
   }
 
-  async searchSpots(query: string, isPublic = true): Promise<{ data: Spot[] }> {
+  async searchSpots(query: string, isPublic = true): Promise<Spot[]> {
     const queryParams = new URLSearchParams({
       'filters[name][$containsi]': query,
       'fields[0]': 'name',
       'fields[1]': 'location_lat',
       'fields[2]': 'location_long',
+      'fields[3]': 'spot_id',
       'populate[webcam]': 'true',
       'pagination[pageSize]': '12',
     }).toString()
 
     const headers = await this.getHeaders(isPublic)
 
-    return this.fetch<{ data: Spot[] }>(
+    const response = await this.fetch<{ data: unknown[] }>(
       `${CONFIG.api.endpoints.sargo.spots.list}?${queryParams}`,
       {
         init: {
@@ -163,6 +169,9 @@ export class SargoClient extends BaseApiClient {
         },
       }
     )
+    return response.data
+      .map(parseSpot)
+      .filter((spot): spot is Spot => spot !== null)
   }
 
   async submitCamObserverReport(

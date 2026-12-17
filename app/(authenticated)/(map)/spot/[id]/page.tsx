@@ -17,7 +17,7 @@ export async function generateMetadata({
   // Same cached Sargo fetch as the page below, so this doesn't add a request.
   const lookup = await lookupSpot(spotId)
   if (lookup.status === 'loaded') {
-    return { title: `${lookup.spot.attributes.name} - Sea Prophet` }
+    return { title: `${lookup.spot.name} - Sea Prophet` }
   }
   return {
     title:

@@ -35,7 +35,7 @@ export async function GET(
     {
       status: 'loaded',
       spot: spotToSummary(lookup.spot),
-      webcams: normalizeWebcams(lookup.spot.attributes.webcam),
+      webcams: normalizeWebcams(lookup.spot.webcam),
     },
     { maxAgeSeconds: 300 }
   )

@@ -1,5 +1,5 @@
 import { sargoClient } from './client'
-import type { LocationInfo, Spot, SpotSummary } from './interfaces/spot'
+import type { Spot, SpotSummary } from './interfaces/spot'
 import { spotToSummary } from '@/lib/spotSummary'
 import { getErrorMessage } from '@/utils/error'
 
@@ -19,21 +19,6 @@ export type SpotLookup =
   | { status: 'not-found' }
   | { status: 'error'; error: string }
 
-function withLocationInfo(spot: Spot): Spot {
-  const m = spot.attributes.municipality?.data?.attributes
-  const d = m?.district?.data?.attributes
-  const r = d?.region?.data?.attributes
-  const c = r?.country?.data?.attributes
-  const locationInfo: LocationInfo = {
-    municipality: m?.name || '',
-    district: d?.name || '',
-    region: r?.name || '',
-    country: c?.name || '',
-    countryEmoji: c?.emoji || '',
-  }
-  return { ...spot, attributes: { ...spot.attributes, locationInfo } }
-}
-
 /**
  * Looks a spot up by id, keeping "doesn't exist" (404 / empty payload) apart
  * from a transient Sargo failure — only the latter is worth retrying, and the
@@ -42,8 +27,8 @@ function withLocationInfo(spot: Spot): Spot {
 export async function lookupSpot(id: number): Promise<SpotLookup> {
   try {
     const spot = await sargoClient.getSpot(id, true)
-    if (!spot?.attributes) return { status: 'not-found' }
-    return { status: 'loaded', spot: withLocationInfo(spot) }
+    if (!spot) return { status: 'not-found' }
+    return { status: 'loaded', spot }
   } catch (error) {
     if (error instanceof Error && error.name === 'not_found') {
       return { status: 'not-found' }
@@ -61,8 +46,8 @@ export async function searchSpotSummaries(
 
   // Single backend search; server rewrites to name_normalized for
   // accent-insensitive matching.
-  const response = await sargoClient.searchSpots(query, true)
-  const spots = response.data.map((spot) => spotToSummary(spot))
+  const results = await sargoClient.searchSpots(query, true)
+  const spots = results.map((spot) => spotToSummary(spot))
 
   spots.sort((a, b) =>
     a.name.localeCompare(b.name, undefined, {

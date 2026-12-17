@@ -1,11 +1,5 @@
 import { WebcamConfig } from './webcam'
 
-export interface Spot {
-  id: number
-  attributes: SpotAttributes
-}
-
-// Simplified location data extracted from the complex API response
 export interface LocationInfo {
   municipality: string
   district: string
@@ -14,50 +8,15 @@ export interface LocationInfo {
   countryEmoji: string
 }
 
-export interface SpotAttributes {
+/** A spot as the app uses it, read from Sargo's response by `parseSpot`. */
+export interface Spot {
+  /** Sargo's permanent `spot_id`, not the Strapi entry's own `id`. */
+  id: number
   name: string
-  environment: string | null
   location_lat: number
   location_long: number
-  surf_bottom: string | null
-  createdAt: string
-  updatedAt: string
-  publishedAt: string
-  webcam: WebcamConfig[]
-  // Keep the original nested structure for API compatibility
-  // but add optional flattened location for easier access
-  municipality?: {
-    data: {
-      attributes: {
-        name: string
-        district: {
-          data: {
-            attributes: {
-              name: string
-              region: {
-                data: {
-                  attributes: {
-                    name: string
-                    country: {
-                      data: {
-                        attributes: {
-                          name: string
-                          emoji: string
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-      id: number
-    }
-  }
-  // Simplified location info (populated by transform utilities)
-  locationInfo?: LocationInfo
+  webcam?: WebcamConfig | WebcamConfig[] | null
+  locationInfo: LocationInfo
 }
 
 export interface SpotSummary {

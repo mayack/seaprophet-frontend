@@ -13,14 +13,6 @@ import { jsonResponse, unauthenticatedResponse } from '@/lib/server/apiRoute'
 import type { SpotPanelData, SpotPanelResponse } from '@/lib/spotPanelData'
 import { isDevModeActive, normalizeUserSettings } from '@/lib/userSettings'
 
-const EMPTY_LOCATION_PATH = {
-  municipality: '',
-  district: '',
-  region: '',
-  country: '',
-  countryEmoji: '',
-}
-
 // Coordinates the client hinted at and the spot's real ones are "the same" —
 // both come from Sargo, so anything beyond float noise means the spot moved.
 const COORD_EPSILON = 1e-6
@@ -66,7 +58,7 @@ export async function GET(
     return respond({ status: 'error', error: lookup.error }, 502)
   }
 
-  const spot = lookup.spot.attributes
+  const { spot } = lookup
   const forecastParams = forecastParamsAt(spot.location_lat, spot.location_long)
   const hintMatches =
     hint !== null &&
@@ -83,7 +75,7 @@ export async function GET(
     spotId,
     spotName: spot.name,
     location: { lat: spot.location_lat, long: spot.location_long },
-    locationPath: spot.locationInfo ?? EMPTY_LOCATION_PATH,
+    locationPath: spot.locationInfo,
     webcams,
     forecastParams,
     forecastDays: forecastRes.data?.days ?? null,

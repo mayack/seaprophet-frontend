@@ -13,7 +13,7 @@ const BROWSER_UA =
 //
 // To regenerate after adding a new webcam provider in Strapi:
 //   curl 'https://sargo.seaprophet.com/api/spots?populate=webcam&pagination[pageSize]=200' \
-//     | jq -r '.data[].attributes.webcam | select(.) | .url, .website_url, .referer' \
+//     | jq -r '.data[] | (.attributes // .).webcam[]? | .url, .website_url, .referer' \
 //     | grep -oE 'https?://[^/]+' | sort -u
 const ALLOWED_ROOT_DOMAINS = [
   'iol.pt', // Portuguese beach cams via video-auth1.iol.pt (20 spots)
