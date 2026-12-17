@@ -7,5 +7,7 @@ export default defineConfig({
   },
   test: {
     include: ['tests/**/*.test.ts'],
+    // Netlify sets NODE_ENV=production, and React's production build has no `act`.
+    env: { NODE_ENV: 'test' },
   },
 })
