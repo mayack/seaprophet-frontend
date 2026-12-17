@@ -161,9 +161,10 @@ export function useWebcamStream({
     const detachPlaying = (): void =>
       video.removeEventListener('playing', onPlaybackStarted)
 
-    /** Terminal failure for this stream: detach + surface the message. */
+    /** Terminal failure for this stream: stop it + surface the message. */
     const fail = (message: string): void => {
       if (isStale()) return
+      token.stop()
       detachPlaying()
       setError(message)
       setIsLoading(false)
@@ -208,7 +209,6 @@ export function useWebcamStream({
       onFail: fail,
     })
     if (!detachPlayer) {
-      token.stop()
       fail('HLS not supported')
       return
     }

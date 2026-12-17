@@ -188,6 +188,23 @@ describe('WebcamViewer', () => {
     expect(fetchWebcamUrl).toHaveBeenCalledTimes(3)
   })
 
+  it('stops renewing the token once the camera has failed', async () => {
+    const url = 'https://stream.surftotal.com/cam.m3u8?token=one'
+    answer(url, url)
+    await show([SURFTOTAL])
+    await fail({ response: { code: 404 } })
+    expect(screen.getByText('Camera is offline')).toBeTruthy()
+    await tick(10 * 60_000)
+    expect(fetchWebcamUrl).toHaveBeenCalledOnce()
+
+    // Trying again starts renewing again.
+    await press('Retry')
+    await startPlaying()
+    answer(url)
+    await tick(2 * 60_000)
+    expect(fetchWebcamUrl).toHaveBeenCalledTimes(3)
+  })
+
   it('sends a camera that needs a referer through the proxy, once', async () => {
     await show([{ ...DIRECT, referer: 'https://ref.example.com/' }])
     const proxied = requested('https://cdn.example.com/1.ts')
