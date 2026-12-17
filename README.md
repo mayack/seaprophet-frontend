@@ -60,7 +60,7 @@ also runs lint and tests before building, so a failure stops the deploy.
 ```
 app/          Pages, layouts and this app's own API routes (app/api)
 api/          Server-side clients and Server Actions for Sargo and Polvo
-components/   UI by area: maps, spot, forecast, multiviews, settings, common, ui
+components/   UI by area: maps, spot, forecast, multiviews, webcam, settings, common, ui
 contexts/     React contexts shared across the map shell
 hooks/        Shared hooks
 lib/, utils/  Helpers

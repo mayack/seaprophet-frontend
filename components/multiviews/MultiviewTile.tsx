@@ -10,7 +10,7 @@ import {
 import {
   SHOW_ON_WEBCAM_HOVER,
   WebcamViewer,
-} from '@/components/common/WebcamViewer'
+} from '@/components/webcam/WebcamViewer'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { fetchSpotSummary, isAbortError, redirectToSignIn } from '@/lib/appApi'
