@@ -1,7 +1,8 @@
 'use client'
 
-import { User } from '@/api/sargo/interfaces/user'
+import type { User, UserSettings } from '@/api/sargo/interfaces/user'
 import { CONFIG } from '@/constants/config'
+import { normalizeUserSettings } from '@/lib/userSettings'
 import {
   createContext,
   useContext,
@@ -18,9 +19,12 @@ type UserWithLocation = User & { latitude?: number; longitude?: number }
 interface UserContextType {
   userData: UserWithLocation
   // Merge a partial update onto the current user. Always use this instead of a
-  // wholesale replace so location/id/calibrationReporter survive a settings or
-  // favorites update.
-  updateUser: (patch: Partial<UserWithLocation>) => void
+  // wholesale replace so location/id/calibrationReporter survive.
+  updateUser: (patch: Partial<Omit<UserWithLocation, 'settings'>>) => void
+  // The same for settings: merged one by one, so overlapping changes to
+  // different settings can't undo each other. Only changes what's shown; see
+  // useSaveSettings, useUnitSettings, useToggleFavorite and useMultiviews.
+  updateSettings: (patch: Partial<UserSettings>) => void
   requestLocation: (forceFresh?: boolean) => Promise<
     | { latitude: number; longitude: number }
     // `busy` = another request already holds the geolocation lock (contention),
@@ -131,8 +135,15 @@ export function UserProvider({
     longitude: storedLocation.longitude,
   }))
 
-  const updateUser = useCallback((patch: Partial<UserWithLocation>) => {
+  const updateUser = useCallback<UserContextType['updateUser']>((patch) => {
     setUserData((prev) => ({ ...prev, ...patch }))
+  }, [])
+
+  const updateSettings = useCallback((patch: Partial<UserSettings>) => {
+    setUserData((prev) => ({
+      ...prev,
+      settings: normalizeUserSettings({ ...prev.settings, ...patch }),
+    }))
   }, [])
 
   // Synchronous in-flight guard so concurrent callers of `requestLocation`
@@ -450,6 +461,7 @@ export function UserProvider({
     () => ({
       userData,
       updateUser,
+      updateSettings,
       requestLocation,
       clearLocation,
       locationDegraded,
@@ -458,6 +470,7 @@ export function UserProvider({
     [
       userData,
       updateUser,
+      updateSettings,
       requestLocation,
       clearLocation,
       locationDegraded,

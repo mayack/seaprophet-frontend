@@ -3,7 +3,6 @@
 import React, { useEffect, useCallback, useMemo, useState } from 'react'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import { usePathname } from 'next/navigation'
-import { toast } from 'sonner'
 import { useUser } from '@/contexts/UserContext'
 import { useHomeSpot } from '@/contexts/HomeSpotContext'
 import { useMapbox } from './useMapbox'
@@ -41,8 +40,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { getHomeSpot } from '@/lib/homeSpot'
 import { reverseGeocode } from '@/lib/reverseGeocode'
 import { normalizeUserSettings } from '@/lib/userSettings'
-import { updateUserSettings } from '@/api/sargo/actions/user'
-import { recoverFromDeploySkew } from '@/lib/recoverFromDeploySkew'
+import { useSaveSettings } from '@/hooks/useSaveSettings'
 import {
   Tooltip,
   TooltipContent,
@@ -84,7 +82,8 @@ import { normalizeUserUnits } from '@/constants/units'
 export function MapNavigator(): React.JSX.Element {
   const spotPanel = useSpotPanel()
   const { openSpot, isSpotOpen, closeSpot } = useSpotNavigation()
-  const { userData, updateUser } = useUser()
+  const { userData } = useUser()
+  const { save, isSaving } = useSaveSettings()
   const { isEditing, beginEdit, cancelEdit, finishEdit } = useHomeSpot()
   const { isSpotPanelDesktop: isDesktop } = useBreakpoint()
   const pathname = usePathname()
@@ -299,48 +298,21 @@ export function MapNavigator(): React.JSX.Element {
   // asks for consent rather than silently doing nothing. Approving flips the
   // Settings → Location toggle on and locates the user.
   const [showLocationPrompt, setShowLocationPrompt] = useState(false)
-  const [isEnablingLocation, setIsEnablingLocation] = useState(false)
+  const isEnablingLocation = isSaving('locationTrackingEnabled')
 
   const handleEnableLocationTracking = useCallback(async (): Promise<void> => {
-    if (isEnablingLocation) return
-    setIsEnablingLocation(true)
     setShowLocationPrompt(false)
-
     // Just flip the toggle. The map reacts on its own: useMapbox arms a recenter
     // when tracking turns on and UserContext fetches a fresh fix, so the camera
     // flies to the user once located — unless they take the map over first.
-    const previous = normalizeUserSettings(userData.settings)
-    const newSettings = normalizeUserSettings({
-      ...previous,
-      locationTrackingEnabled: true,
-    })
-
-    // Optimistic: flip the toggle locally now, reconcile with the server after.
-    updateUser({ settings: newSettings })
-
-    try {
-      const result = await updateUserSettings(newSettings)
-      if (!result.success) {
-        updateUser({ settings: previous })
-        toast.error(result.error || 'Could not enable location tracking')
-      } else {
-        updateUser({
-          settings: normalizeUserSettings(result.settings ?? newSettings),
-        })
-        toast.success('Location tracking on')
+    await save(
+      { locationTrackingEnabled: true },
+      {
+        success: 'Location tracking on',
+        error: 'Could not enable location tracking',
       }
-    } catch (error) {
-      if (recoverFromDeploySkew(error)) return
-      updateUser({ settings: previous })
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : 'Could not enable location tracking'
-      )
-    } finally {
-      setIsEnablingLocation(false)
-    }
-  }, [isEnablingLocation, userData.settings, updateUser])
+    )
+  }, [save])
 
   // ── Home spot ─────────────────────────────────────────────────────────────
   const [isSavingHome, setIsSavingHome] = useState(false)
@@ -407,41 +379,21 @@ export function MapNavigator(): React.JSX.Element {
     setIsSavingHome(true)
     const resolvedName = await reverseGeocode(pos.lng, pos.lat)
 
-    const previous = normalizeUserSettings(userData.settings)
-    const newSettings = normalizeUserSettings({
-      ...previous,
-      homeSpot: {
-        longitude: pos.lng,
-        latitude: pos.lat,
-        name: resolvedName ?? undefined,
+    // Moves the marker at once, so edit mode can end before the save does.
+    const saved = save(
+      {
+        homeSpot: {
+          longitude: pos.lng,
+          latitude: pos.lat,
+          name: resolvedName ?? undefined,
+        },
       },
-    })
-
-    // Optimistic: move the marker + exit edit mode immediately, reconcile after.
-    updateUser({ settings: newSettings })
+      { success: 'Home spot updated', error: 'Could not save your home spot' }
+    )
     finishEdit()
-
-    try {
-      const result = await updateUserSettings(newSettings)
-      if (!result.success) {
-        updateUser({ settings: previous })
-        toast.error(result.error || 'Could not save your home spot')
-      } else {
-        updateUser({
-          settings: normalizeUserSettings(result.settings ?? newSettings),
-        })
-        toast.success('Home spot updated')
-      }
-    } catch (error) {
-      if (recoverFromDeploySkew(error)) return
-      updateUser({ settings: previous })
-      toast.error(
-        error instanceof Error ? error.message : 'Could not save your home spot'
-      )
-    } finally {
-      setIsSavingHome(false)
-    }
-  }, [editPositionRef, isSavingHome, userData.settings, updateUser, finishEdit])
+    await saved
+    setIsSavingHome(false)
+  }, [editPositionRef, isSavingHome, save, finishEdit])
 
   return (
     <div className="flex h-full flex-col">

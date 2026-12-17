@@ -51,17 +51,12 @@ import { CONFIG } from '@/constants/config'
 import {
   updatePassword,
   updateUsername,
-  updateUserSettings,
   type UpdatePasswordState,
   type UpdateUsernameState,
 } from '@/api/sargo/actions/user'
-import { recoverFromDeploySkew } from '@/lib/recoverFromDeploySkew'
-import {
-  hasDevModeAccess,
-  normalizeUserSettings,
-  type NormalizedUserSettings,
-} from '@/lib/userSettings'
-import { useDebouncedSettingsSave } from '@/hooks/useDebouncedSettingsSave'
+import { hasDevModeAccess, normalizeUserSettings } from '@/lib/userSettings'
+import { useSaveSettings } from '@/hooks/useSaveSettings'
+import { useUnitSettings } from '@/hooks/useUnitSettings'
 import { CameraHealthPanel } from './CameraHealthPanel'
 import { cn } from '@/lib/utils'
 import type { MapStyleMode } from '@/types/map'
@@ -137,18 +132,9 @@ export function SettingsForm(): React.JSX.Element {
   const [tab, setTab] = useState<SettingsTab>('general')
   const [edit, setEdit] = useState<AccountEdit>(null)
   const [themeMounted, setThemeMounted] = useState(false)
-  // Which toggle is mid-save (so only that switch is disabled), or null.
-  const [savingKey, setSavingKey] = useState<
-    keyof NormalizedUserSettings | null
-  >(null)
-  const {
-    handleUnitChange,
-    commitSettings,
-    getWorkingSettings,
-    syncPersistedSettings,
-  } = useDebouncedSettingsSave(normalizedSettings, updateUser)
+  const { save, isSaving } = useSaveSettings()
+  const { units, changeUnit } = useUnitSettings()
 
-  const units = normalizedSettings.units
   const devModeEnabled = normalizedSettings.camObserverEnabled
   const devModeAccess = hasDevModeAccess(userData)
   const devModeActive = devModeAccess && devModeEnabled
@@ -182,64 +168,10 @@ export function SettingsForm(): React.JSX.Element {
     setEdit(null)
   }, [])
 
-  // Optimistically persist a settings patch: commit locally, save, reconcile
-  // with the server response, roll back on failure. Shared by every toggle.
-  const persistSettingsPatch = useCallback(
-    async (
-      patch: Partial<NormalizedUserSettings>,
-      successMessage: string
-    ): Promise<void> => {
-      const previous = getWorkingSettings()
-      const newSettings = normalizeUserSettings({ ...previous, ...patch })
-      commitSettings(newSettings)
-
-      try {
-        const result = await updateUserSettings(newSettings)
-        if (!result.success) {
-          commitSettings(previous)
-          toast.error(result.error || 'Settings could not be saved')
-          return
-        }
-        const persisted = normalizeUserSettings(result.settings ?? newSettings)
-        syncPersistedSettings(persisted)
-        commitSettings(persisted)
-        toast.success(successMessage)
-      } catch (error) {
-        if (recoverFromDeploySkew(error)) return
-        commitSettings(previous)
-        toast.error(
-          error instanceof Error ? error.message : 'Settings could not be saved'
-        )
-      }
-    },
-    [getWorkingSettings, commitSettings, syncPersistedSettings]
-  )
-
-  const handleToggle = useCallback(
-    async (
-      key: 'camObserverEnabled' | 'locationTrackingEnabled',
-      enabled: boolean,
-      messages: { on: string; off: string }
-    ): Promise<void> => {
-      setSavingKey(key)
-      await persistSettingsPatch(
-        { [key]: enabled } as Partial<NormalizedUserSettings>,
-        enabled ? messages.on : messages.off
-      )
-      setSavingKey(null)
-    },
-    [persistSettingsPatch]
-  )
-
-  const handleMapStyleChange = useCallback(
-    async (mode: MapStyleMode): Promise<void> => {
-      if (getWorkingSettings().mapStyleMode === mode) return
-      setSavingKey('mapStyleMode')
-      await persistSettingsPatch({ mapStyleMode: mode }, 'Map style updated')
-      setSavingKey(null)
-    },
-    [getWorkingSettings, persistSettingsPatch]
-  )
+  const handleMapStyleChange = (mode: MapStyleMode): void => {
+    if (normalizedSettings.mapStyleMode === mode) return
+    void save({ mapStyleMode: mode }, { success: 'Map style updated' })
+  }
 
   return (
     <>
@@ -296,10 +228,8 @@ export function SettingsForm(): React.JSX.Element {
                                   type="button"
                                   aria-pressed={selected}
                                   aria-label={label}
-                                  disabled={savingKey === 'mapStyleMode'}
-                                  onClick={() =>
-                                    void handleMapStyleChange(value)
-                                  }
+                                  disabled={isSaving('mapStyleMode')}
+                                  onClick={() => handleMapStyleChange(value)}
                                   className={cn(
                                     'block size-16 overflow-hidden rounded-lg transition-shadow',
                                     SETTINGS_TAB_FOCUS,
@@ -395,12 +325,16 @@ export function SettingsForm(): React.JSX.Element {
                 <Switch
                   id="location-tracking"
                   checked={locationTrackingEnabled}
-                  disabled={savingKey === 'locationTrackingEnabled'}
+                  disabled={isSaving('locationTrackingEnabled')}
                   onCheckedChange={(enabled) =>
-                    void handleToggle('locationTrackingEnabled', enabled, {
-                      on: 'Location tracking on',
-                      off: 'Location tracking off',
-                    })
+                    void save(
+                      { locationTrackingEnabled: enabled },
+                      {
+                        success: enabled
+                          ? 'Location tracking on'
+                          : 'Location tracking off',
+                      }
+                    )
                   }
                 />
               </Field>
@@ -411,15 +345,17 @@ export function SettingsForm(): React.JSX.Element {
                 <Switch
                   id="dev-mode"
                   checked={devModeEnabled}
-                  disabled={
-                    !devModeAccess || savingKey === 'camObserverEnabled'
-                  }
+                  disabled={!devModeAccess || isSaving('camObserverEnabled')}
                   onCheckedChange={(enabled) => {
                     if (!hasDevModeAccess(userData)) return
-                    void handleToggle('camObserverEnabled', enabled, {
-                      on: 'Dev mode enabled',
-                      off: 'Dev mode disabled',
-                    })
+                    void save(
+                      { camObserverEnabled: enabled },
+                      {
+                        success: enabled
+                          ? 'Dev mode enabled'
+                          : 'Dev mode disabled',
+                      }
+                    )
                   }}
                 />
               </Field>
@@ -480,7 +416,7 @@ export function SettingsForm(): React.JSX.Element {
                     <FieldLabel>{label}</FieldLabel>
                     <Tabs
                       value={units[key]}
-                      onValueChange={(value) => handleUnitChange(key, value)}
+                      onValueChange={(value) => changeUnit(key, value)}
                     >
                       <TabsList>
                         {options.map((option) => (

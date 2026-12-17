@@ -2,11 +2,7 @@
 
 import React, { useCallback, useState } from 'react'
 import { usePathname } from 'next/navigation'
-import { Heart, HeartCrack, Video, X } from 'lucide-react'
-import { toast } from 'sonner'
-import { toggleFavorite } from '@/api/sargo/actions/user'
-import { useUser } from '@/contexts/UserContext'
-import { recoverFromDeploySkew } from '@/lib/recoverFromDeploySkew'
+import { Heart, Video, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Command,
@@ -35,6 +31,7 @@ import {
 } from '@/components/ui/tooltip'
 import { Spinner } from '@/components/ui/spinner'
 import { useSpotNavigation } from '@/hooks/useSpotNavigation'
+import { useToggleFavorite } from '@/hooks/useToggleFavorite'
 import {
   type SearchResultSpot,
   type SpotSearchRow,
@@ -56,12 +53,9 @@ const ALIGN_OFFSET_PX = -(40 + 8)
 export function FavoritesMenu(): React.JSX.Element {
   const pathname = usePathname()
   const { openSpot } = useSpotNavigation()
-  const { updateUser } = useUser()
+  const { toggle, togglingId } = useToggleFavorite()
   const favoriteRows = useFavoriteRows()
   const [open, setOpen] = useState(false)
-  const [removingFavoriteId, setRemovingFavoriteId] = useState<number | null>(
-    null
-  )
 
   const [prevPathname, setPrevPathname] = useState(pathname)
   if (prevPathname !== pathname) {
@@ -84,31 +78,6 @@ export function FavoritesMenu(): React.JSX.Element {
       setOpen(false)
     },
     [openSpot]
-  )
-
-  // Same flow as the heart in the spot header (SpotDetailHeader).
-  const handleRemoveFavorite = useCallback(
-    async (spot: SearchResultSpot): Promise<void> => {
-      if (removingFavoriteId !== null) return
-      setRemovingFavoriteId(spot.id)
-      try {
-        const result = await toggleFavorite(spot.id)
-        if (result.success) {
-          updateUser({ settings: result.user.settings })
-          toast.success(`${spot.name} removed from favorites`, {
-            icon: <HeartCrack className="size-4" />,
-          })
-        } else {
-          toast.error(result.error || 'Failed to update favorites')
-        }
-      } catch (error) {
-        if (recoverFromDeploySkew(error)) return
-        toast.error('Failed to update favorites')
-      } finally {
-        setRemovingFavoriteId(null)
-      }
-    },
-    [removingFavoriteId, updateUser]
   )
 
   const renderRow = (row: SpotSearchRow): React.JSX.Element => {
@@ -148,7 +117,7 @@ export function FavoritesMenu(): React.JSX.Element {
             variant="ghost"
             size="icon-xs"
             aria-label={`Remove ${row.item.name} from favorites`}
-            disabled={removingFavoriteId === row.item.id}
+            disabled={togglingId === row.item.id}
             // Mouse/trackpad: show only on the highlighted row (hover or
             // arrow keys). Touch screens can't hover, so it stays visible.
             // The `!` is needed: Tailwind wraps data-selected in :where(), so
@@ -161,7 +130,7 @@ export function FavoritesMenu(): React.JSX.Element {
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation()
-              void handleRemoveFavorite(row.item)
+              void toggle(row.item)
             }}
           >
             <X />

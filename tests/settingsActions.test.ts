@@ -70,17 +70,24 @@ describe('settings actions', () => {
   describe('updateUserSettings', () => {
     it('saves, and the next page render reads the new settings', async () => {
       await signIn({ favorites: [1] })
-      const next = normalizeUserSettings({
-        ...stored,
-        units: { ...stored.units, wind_speed: 'mps' },
-      })
+      const units = { ...stored.units, wind_speed: 'mps' as const }
+      const next = { ...stored, units }
 
-      expect(await updateUserSettings(next)).toMatchObject({
+      expect(await updateUserSettings({ units })).toEqual({
         success: true,
         settings: next,
       })
       expect(stored).toEqual(next)
       expect((await readSargoOptions())?.settings).toEqual(next)
+    })
+
+    it('keeps a favorite added at the same moment', async () => {
+      await signIn({ favorites: [] })
+      await Promise.all([
+        toggleFavorite(3),
+        updateUserSettings({ mapStyleMode: 'default' }),
+      ])
+      expect(stored).toMatchObject({ favorites: [3], mapStyleMode: 'default' })
     })
 
     it('keeps dev mode access, which Sargo does not echo back', async () => {

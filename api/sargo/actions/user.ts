@@ -4,7 +4,7 @@ import { cookies } from 'next/headers'
 import { revalidatePath } from 'next/cache'
 import { sargoClient } from '../client'
 import { CONFIG } from '@/constants/config'
-import type { User, UserSettings } from '../interfaces/user'
+import type { UserSettings } from '../interfaces/user'
 import {
   normalizeUserSettings,
   type NormalizedUserSettings,
@@ -126,63 +126,6 @@ export async function updatePassword(
   }
 }
 
-// Accepts the full settings object from the client (which already knows the
-// current state via UserContext) so we can skip the read-before-write
-// getCurrentUser() round-trip, which would double the latency of every
-// unit toggle. The client is responsible for merging the new units into the
-// existing settings before calling this.
-export async function updateUserSettings(settings: UserSettings) {
-  try {
-    const normalized = normalizeUserSettings(settings)
-
-    return await withUserLock(async () => {
-      const updatedUser = await sargoClient.updateUserProfile({
-        settings: normalized,
-      })
-
-      if (!updatedUser || !updatedUser.username) {
-        console.error(
-          'updateUserSettings: API returned incomplete user data',
-          updatedUser
-        )
-        return {
-          success: false as const,
-          error: 'Incomplete user data from server',
-        }
-      }
-
-      const persistedSettings = normalizeUserSettings(
-        updatedUser.settings || normalized
-      )
-      const existing = await readSargoOptions()
-      // Refresh the cookie so the next render reads new units without hitting
-      // Sargo. Preserve reporter flag from the API (or the existing snapshot)
-      // so dev-mode / Cam Observer UI doesn't vanish after a settings save.
-      await mergeSargoOptions({
-        id: updatedUser.id,
-        username: updatedUser.username,
-        email: updatedUser.email,
-        settings: persistedSettings,
-        calibrationReporter:
-          updatedUser.calibrationReporter ?? existing?.calibrationReporter,
-      })
-
-      return {
-        success: true as const,
-        settings: persistedSettings,
-        user: updatedUser,
-      }
-    })
-  } catch (error) {
-    console.error('Failed to update user settings:', error)
-    return {
-      success: false as const,
-      error:
-        error instanceof Error ? error.message : 'Failed to update settings',
-    }
-  }
-}
-
 // Per-user serialization for read-modify-write settings mutations.
 //
 // Sargo only mutates the user via `PUT /api/user/me` with the full settings
@@ -232,7 +175,7 @@ async function withUserLock<T>(fn: () => Promise<T>): Promise<T> {
  */
 async function patchUserSettings(
   mutate: (settings: NormalizedUserSettings) => Partial<UserSettings>
-): Promise<User & { settings: NormalizedUserSettings }> {
+): Promise<NormalizedUserSettings> {
   return withUserLock(async () => {
     // Read the cached snapshot inside the lock so a prior concurrent change's
     // cookie write is visible; fall back to the API if it's missing/corrupt.
@@ -270,16 +213,34 @@ async function patchUserSettings(
       username: updatedUser.username,
       email: updatedUser.email,
       settings: finalSettings,
+      // Keep dev mode access when Sargo's reply leaves it out.
+      calibrationReporter:
+        updatedUser.calibrationReporter ?? cached?.calibrationReporter,
     })
-    return { ...updatedUser, settings: finalSettings }
+    return finalSettings
   })
+}
+
+/** Save the settings in `patch`; the rest stay as they are stored. */
+export async function updateUserSettings(patch: Partial<UserSettings>) {
+  try {
+    const settings = await patchUserSettings(() => patch)
+    return { success: true as const, settings }
+  } catch (error) {
+    console.error('Failed to update user settings:', error)
+    return {
+      success: false as const,
+      error:
+        error instanceof Error ? error.message : 'Failed to update settings',
+    }
+  }
 }
 
 export async function toggleFavorite(spotId: number) {
   try {
     let isFavorite = false
     let favorites: number[] = []
-    const user = await patchUserSettings((settings) => {
+    await patchUserSettings((settings) => {
       const current = settings.favorites ?? []
       isFavorite = !current.includes(spotId)
       favorites = Array.from(
@@ -293,7 +254,7 @@ export async function toggleFavorite(spotId: number) {
     })
 
     revalidatePath('/')
-    return { success: true as const, isFavorite, favorites, user }
+    return { success: true as const, isFavorite, favorites }
   } catch (error) {
     console.error('Failed to toggle favorite:', error)
     return {
@@ -306,10 +267,10 @@ export async function toggleFavorite(spotId: number) {
 
 export async function updateMultiviews(mutation: MultiviewMutation) {
   try {
-    const user = await patchUserSettings((settings) => ({
+    const { multiviews } = await patchUserSettings((settings) => ({
       multiviews: applyMultiviewMutation(settings.multiviews, mutation),
     }))
-    return { success: true as const, settings: user.settings }
+    return { success: true as const, multiviews }
   } catch (error) {
     console.error('Failed to update multiviews:', error)
     return {

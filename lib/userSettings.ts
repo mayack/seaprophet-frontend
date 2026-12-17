@@ -36,6 +36,14 @@ export function normalizeUserSettings(
   }
 }
 
+/** Just the given settings. */
+export function pickSettings(
+  settings: UserSettings,
+  keys: readonly (keyof UserSettings)[]
+): Partial<UserSettings> {
+  return Object.fromEntries(keys.map((key) => [key, settings[key]]))
+}
+
 /** User-level access to dev mode features (`calibrationReporter` on User). */
 export function hasDevModeAccess(user: {
   calibrationReporter?: boolean

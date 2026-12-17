@@ -21,7 +21,7 @@ export function useMultiviews(): {
   isSaving: boolean
   mutate: (mutation: MultiviewMutation) => Promise<boolean>
 } {
-  const { userData, updateUser } = useUser()
+  const { userData, updateSettings } = useUser()
   const [pending, setPending] = useState(0)
 
   const mutate = useCallback(
@@ -33,7 +33,7 @@ export function useMultiviews(): {
           toast.error(result.error)
           return false
         }
-        updateUser({ settings: result.settings })
+        updateSettings({ multiviews: result.multiviews })
         return true
       } catch (error) {
         if (!recoverFromDeploySkew(error)) {
@@ -44,7 +44,7 @@ export function useMultiviews(): {
         setPending((n) => n - 1)
       }
     },
-    [updateUser]
+    [updateSettings]
   )
 
   return {

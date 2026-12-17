@@ -6,20 +6,17 @@ import {
   BreadcrumbItem,
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb'
-import { Heart, HeartCrack } from 'lucide-react'
+import { Heart } from 'lucide-react'
 import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import React, { useState } from 'react'
+import React from 'react'
 import { Button } from '@/components/ui/button'
 import { useUser } from '@/contexts/UserContext'
-import { toggleFavorite } from '@/api/sargo/actions/user'
-import { recoverFromDeploySkew } from '@/lib/recoverFromDeploySkew'
-import { useRouter } from 'next/navigation'
-import { toast } from 'sonner'
+import { useToggleFavorite } from '@/hooks/useToggleFavorite'
 import { cn } from '@/lib/utils'
 import type { LocationInfo } from '@/api/sargo/interfaces/spot'
 
@@ -36,43 +33,14 @@ export function SpotDetailHeader({
   locationPath,
   className,
 }: SpotDetailHeaderProps): React.JSX.Element {
-  const { userData, updateUser } = useUser()
-  const router = useRouter()
-  const [isToggling, setIsToggling] = useState(false)
+  const { userData } = useUser()
+  const { toggle, togglingId } = useToggleFavorite()
 
   const favorites = userData.settings.favorites || []
   const isFavorite = spotId ? favorites.includes(spotId) : false
-
-  async function handleToggleFavorite(): Promise<void> {
-    if (!spotId || isToggling) return
-
-    setIsToggling(true)
-    try {
-      const result = await toggleFavorite(spotId)
-      if (result.success) {
-        updateUser({ settings: result.user.settings })
-        router.refresh()
-
-        // Show toast notification
-        if (result.isFavorite) {
-          toast.success(`${spotName} added to favorites`, {
-            icon: <Heart className="size-4" />,
-          })
-        } else {
-          toast.success(`${spotName} removed from favorites`, {
-            icon: <HeartCrack className="size-4" />,
-          })
-        }
-      } else {
-        toast.error(result.error || 'Failed to update favorites')
-      }
-    } catch (error) {
-      if (recoverFromDeploySkew(error)) return
-      toast.error('Failed to update favorites')
-    } finally {
-      setIsToggling(false)
-    }
-  }
+  const favoriteLabel = isFavorite
+    ? 'Remove from favorites'
+    : 'Add to favorites'
 
   return (
     <div
@@ -132,8 +100,9 @@ export function SpotDetailHeader({
                 <Button
                   variant="outline"
                   size="icon-circle"
-                  onClick={handleToggleFavorite}
-                  disabled={isToggling}
+                  aria-label={favoriteLabel}
+                  onClick={() => void toggle({ id: spotId, name: spotName })}
+                  disabled={togglingId !== null}
                   className="shrink-0"
                 >
                   <Heart className={cn(isFavorite && 'fill-foreground')} />
@@ -141,7 +110,7 @@ export function SpotDetailHeader({
               }
             />
             <TooltipContent className="text-xs leading-none" sideOffset={10}>
-              {isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+              {favoriteLabel}
             </TooltipContent>
           </Tooltip>
         </TooltipProvider>
