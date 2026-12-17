@@ -49,6 +49,9 @@ export function isAbortError(error: unknown): boolean {
 
 /** Session gone (401 from a route) — send the user to sign in. */
 export function redirectToSignIn(): void {
+  // A full page load on purpose: it drops all signed-in client state, and this
+  // runs outside React, where the router isn't available.
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination
   window.location.assign('/auth/signin')
 }
 
