@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { CarFront, MapPin, Ruler } from 'lucide-react'
+import { CarFront, Lock, MapPin, Ruler } from 'lucide-react'
 import { LocationMapIllustration } from './LocationMapIllustration'
 import { Button } from '@/components/ui/button'
 import {
@@ -82,7 +82,7 @@ export function LocationConsentDialog({
         <DialogHeader>
           <DialogTitle>Use your location?</DialogTitle>
           <DialogDescription>
-            SeaProphet can use your location to:
+            Here’s what Sea Prophet uses it for:
           </DialogDescription>
         </DialogHeader>
 
@@ -90,12 +90,8 @@ export function LocationConsentDialog({
           <Use icon={MapPin}>Show where you are on the map</Use>
           <Use icon={Ruler}>Show how far each spot is from you</Use>
           <Use icon={CarFront}>Show the drive time to a spot</Use>
+          <Use icon={Lock}>It’s never stored or used for anything else</Use>
         </ul>
-
-        <p className="text-xs text-muted-foreground">
-          It’s never saved to your account, and it’s only shared to work out
-          drive times. You can turn this off anytime in Settings.
-        </p>
 
         <DialogFooter>
           <Button variant="outline" onClick={decline}>
