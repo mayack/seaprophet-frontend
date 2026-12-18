@@ -100,7 +100,9 @@ export function SpotDetailHeader({
         )}
         <h1 className="text-2xl font-bold sm:text-4xl">{spotName}</h1>
       </div>
-      <div className="flex shrink-0 items-center gap-2">
+      {/* Nudged up so the drive time under the car sits inside the
+          header rather than hanging below the title. */}
+      <div className="flex shrink-0 -translate-y-1.5 items-center gap-2">
         {location && <DirectionsButton spotId={spotId} location={location} />}
         {spotId && (
           <TooltipProvider>
