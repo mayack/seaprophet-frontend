@@ -40,6 +40,7 @@ export const SpotDetailView = React.memo(function SpotDetailView({
         spotName={data.spotName}
         spotId={data.spotId}
         locationPath={data.locationPath}
+        location={data.location}
       />
 
       {data.webcams.length > 0 ? (

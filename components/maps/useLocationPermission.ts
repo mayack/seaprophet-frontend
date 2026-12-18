@@ -1,7 +1,10 @@
 'use client'
 
 import { useEffect, useRef, type RefObject } from 'react'
-import { isWebKitBrowser } from './utils'
+import {
+  isWebKitBrowser,
+  queryGeolocationPermission,
+} from '@/lib/locationPermission'
 
 /**
  * Live-detect geolocation permission changes via the Permissions API.
@@ -26,7 +29,7 @@ export function useLocationPermission({
   const permissionRef = useRef<PermissionState | null>(null)
 
   useEffect(() => {
-    if (!enabled || isWebKitBrowser() || !navigator.permissions?.query) return
+    if (!enabled || isWebKitBrowser()) return
 
     let status: PermissionStatus | null = null
     let cancelled = false
@@ -39,16 +42,13 @@ export function useLocationPermission({
       else if (status.state === 'granted' && previous !== 'granted') onGranted()
     }
 
-    navigator.permissions
-      .query({ name: 'geolocation' })
-      .then((result) => {
-        if (cancelled) return
-        status = result
-        permissionRef.current = result.state
-        if (result.state === 'denied') onDenied()
-        result.addEventListener('change', handleChange)
-      })
-      .catch(() => {})
+    void queryGeolocationPermission().then((result) => {
+      if (cancelled || !result) return
+      status = result
+      permissionRef.current = result.state
+      if (result.state === 'denied') onDenied()
+      result.addEventListener('change', handleChange)
+    })
 
     return (): void => {
       cancelled = true

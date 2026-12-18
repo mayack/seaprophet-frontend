@@ -27,7 +27,11 @@ import { useHomeSpot } from '@/contexts/HomeSpotContext'
 import { useUser } from '@/contexts/UserContext'
 import { useSaveSettings } from '@/hooks/useSaveSettings'
 import { getHomeSpot } from '@/lib/homeSpot'
-import { hasDevModeAccess, normalizeUserSettings } from '@/lib/userSettings'
+import {
+  hasDevModeAccess,
+  locationConsentAnswer,
+  normalizeUserSettings,
+} from '@/lib/userSettings'
 import { cn } from '@/lib/utils'
 import type { MapStyleMode } from '@/types/map'
 import { AppVersion } from './AppVersion'
@@ -185,7 +189,14 @@ export function GeneralSettings(): React.JSX.Element {
           disabled={isSaving('locationTrackingEnabled')}
           onCheckedChange={(enabled) =>
             void save(
-              { locationTrackingEnabled: enabled },
+              // Turning it on here is an answer to the location dialog too,
+              // so it isn't asked again.
+              enabled
+                ? {
+                    locationTrackingEnabled: true,
+                    locationConsent: locationConsentAnswer('allowed'),
+                  }
+                : { locationTrackingEnabled: false },
               {
                 success: enabled
                   ? 'Location tracking on'

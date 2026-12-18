@@ -19,6 +19,7 @@ import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { HomeSpotProvider } from '@/contexts/HomeSpotContext'
 import { UserProvider } from '@/contexts/UserContext'
 import { normalizeUserSettings } from '@/lib/userSettings'
+import { ANSWERED } from './locationConsentFixture'
 
 vi.mock('@/api/sargo/actions/user', () => ({
   updatePassword: vi.fn(),
@@ -37,7 +38,7 @@ function open({ devAccess = false } = {}): void {
     username: 'ana',
     email: '',
     calibrationReporter: devAccess,
-    settings: normalizeUserSettings({}),
+    settings: normalizeUserSettings(ANSWERED),
   }
   render(
     <UserProvider initialUserData={user}>

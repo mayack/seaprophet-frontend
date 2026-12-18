@@ -7,6 +7,7 @@ import type { LocationState } from '@/components/maps/utils'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { UserProvider, useUser } from '@/contexts/UserContext'
 import { normalizeUserSettings } from '@/lib/userSettings'
+import { ANSWERED } from './locationConsentFixture'
 
 vi.mock('mapbox-gl', () => ({ default: {} }))
 vi.mock('@/api/sargo/actions/user', () => ({ updateUserSettings: vi.fn() }))
@@ -33,7 +34,10 @@ function Button({ state }: { state: LocationState }): React.JSX.Element {
 }
 
 function show(locationTrackingEnabled: boolean, state: LocationState): void {
-  const settings = normalizeUserSettings({ locationTrackingEnabled })
+  const settings = normalizeUserSettings({
+    ...ANSWERED,
+    locationTrackingEnabled,
+  })
   render(
     <UserProvider initialUserData={{ username: 'ana', email: '', settings }}>
       <Button state={state} />
@@ -62,17 +66,23 @@ describe('LocateButton', () => {
     expect(onRequestLocation).toHaveBeenCalledOnce()
   })
 
-  it('does nothing when blocked by the browser', () => {
+  it('explains how to unblock location when the browser blocks it', () => {
     show(true, 'permission-denied')
     press('Location access denied')
     expect(onRecenter).not.toHaveBeenCalled()
     expect(onRequestLocation).not.toHaveBeenCalled()
+    expect(
+      screen.getByRole('dialog', { name: 'Location is blocked' })
+    ).toBeTruthy()
   })
 
   it('asks first while tracking is off, and turns it on only if agreed', async () => {
     vi.mocked(updateUserSettings).mockResolvedValue({
       success: true,
-      settings: normalizeUserSettings({ locationTrackingEnabled: true }),
+      settings: normalizeUserSettings({
+        ...ANSWERED,
+        locationTrackingEnabled: true,
+      }),
     })
     show(false, 'idle')
     press('Enable location tracking')
@@ -80,9 +90,10 @@ describe('LocateButton', () => {
     expect(updateUserSettings).not.toHaveBeenCalled()
 
     press('Enable location tracking')
-    await act(async () => press('Enable'))
+    await act(async () => press('Allow location'))
     expect(updateUserSettings).toHaveBeenCalledExactlyOnceWith({
       locationTrackingEnabled: true,
+      locationConsent: expect.objectContaining({ choice: 'allowed' }),
     })
     // The map reacts to the setting by itself.
     expect(onRequestLocation).not.toHaveBeenCalled()

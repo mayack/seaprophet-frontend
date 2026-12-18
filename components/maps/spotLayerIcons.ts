@@ -35,13 +35,13 @@ const SPOT_IMAGE_IDS = [
 
 export type SpotPinIcon = 'waves' | 'camera'
 
-const WAVE_PATHS = [
+export const WAVE_PATHS = [
   'M2 12q2.5 2 5 0t5 0 5 0 5 0',
   'M2 19q2.5 2 5 0t5 0 5 0 5 0',
   'M2 5q2.5 2 5 0t5 0 5 0 5 0',
 ] as const
 
-const CAMERA_PATH =
+export const CAMERA_PATH =
   'm16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5'
 
 /**

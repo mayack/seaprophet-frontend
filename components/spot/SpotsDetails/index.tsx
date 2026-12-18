@@ -6,24 +6,31 @@ import {
   BreadcrumbItem,
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb'
-import { Heart } from 'lucide-react'
+import { CarFront, Heart } from 'lucide-react'
 import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import React from 'react'
-import { Button } from '@/components/ui/button'
+import React, { useState } from 'react'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { useUser } from '@/contexts/UserContext'
 import { useToggleFavorite } from '@/hooks/useToggleFavorite'
+import { useDriveTime, useOpensAppleMaps } from '@/hooks/useDriveTime'
+import { LocationConsentDialog } from '@/components/common/LocationConsentDialog'
+import { LocationBlockedDialog } from '@/components/common/LocationBlockedDialog'
+import { directionsUrl, formatDriveTime, type LatLong } from '@/lib/driveTime'
 import { cn } from '@/lib/utils'
+import { isLocationTrackingOn } from '@/lib/userSettings'
 import type { LocationInfo } from '@/api/sargo/interfaces/spot'
 
 interface SpotDetailHeaderProps {
   spotName: string
   spotId?: number
   locationPath?: LocationInfo
+  /** The spot's coordinates, for the directions button. */
+  location?: LatLong
   className?: string
 }
 
@@ -31,6 +38,7 @@ export function SpotDetailHeader({
   spotName,
   spotId,
   locationPath,
+  location,
   className,
 }: SpotDetailHeaderProps): React.JSX.Element {
   const { userData } = useUser()
@@ -92,29 +100,121 @@ export function SpotDetailHeader({
         )}
         <h1 className="text-2xl font-bold sm:text-4xl">{spotName}</h1>
       </div>
-      {spotId && (
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="outline"
-                  size="icon-circle"
-                  aria-label={favoriteLabel}
-                  onClick={() => void toggle({ id: spotId, name: spotName })}
-                  disabled={togglingId !== null}
-                  className="shrink-0"
-                >
-                  <Heart className={cn(isFavorite && 'fill-foreground')} />
-                </Button>
-              }
-            />
-            <TooltipContent className="text-xs leading-none" sideOffset={10}>
-              {favoriteLabel}
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-      )}
+      <div className="flex shrink-0 items-center gap-2">
+        {location && <DirectionsButton spotId={spotId} location={location} />}
+        {spotId && (
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="outline"
+                    size="icon-circle"
+                    aria-label={favoriteLabel}
+                    onClick={() => void toggle({ id: spotId, name: spotName })}
+                    disabled={togglingId !== null}
+                    className="shrink-0"
+                  >
+                    <Heart className={cn(isFavorite && 'fill-foreground')} />
+                  </Button>
+                }
+              />
+              <TooltipContent className="text-xs leading-none" sideOffset={10}>
+                {favoriteLabel}
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        )}
+      </div>
     </div>
+  )
+}
+
+/**
+ * Opens directions to the spot, with the drive time under it. Handles location
+ * like the map's locate button: with tracking off it's muted and clicking asks
+ * for consent; with the browser blocking location it's faded and clicking
+ * explains how to unblock it, since only browser or OS settings can.
+ */
+function DirectionsButton({
+  spotId,
+  location,
+}: {
+  spotId?: number
+  location: LatLong
+}): React.JSX.Element {
+  const { userData, locationBlocked: denied } = useUser()
+  const trackingEnabled = isLocationTrackingOn(userData.settings)
+  // With tracking off the context drops the coords, so nothing is asked for.
+  const seconds = useDriveTime(spotId, location)
+  const appleMaps = useOpensAppleMaps()
+  const [showConsent, setShowConsent] = useState(false)
+  const [showBlocked, setShowBlocked] = useState(false)
+
+  const circle = cn(
+    buttonVariants({ variant: 'outline', size: 'icon-circle' }),
+    'relative'
+  )
+
+  let trigger: React.JSX.Element
+  if (!trackingEnabled) {
+    trigger = (
+      <button
+        type="button"
+        aria-label="Directions"
+        aria-haspopup="dialog"
+        className={circle}
+        onClick={() => setShowConsent(true)}
+      >
+        <CarFront className="text-muted-foreground" />
+      </button>
+    )
+  } else if (denied) {
+    // Faded rather than red; clicking explains how to unblock it.
+    trigger = (
+      <button
+        type="button"
+        aria-label="Directions"
+        aria-haspopup="dialog"
+        className={cn(circle, 'opacity-50')}
+        onClick={() => setShowBlocked(true)}
+      >
+        <CarFront />
+      </button>
+    )
+  } else {
+    trigger = (
+      <a
+        href={directionsUrl(location, appleMaps)}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={circle}
+      >
+        <span className="sr-only">Directions</span>
+        <CarFront />
+        {seconds !== null && (
+          // Under the circle, out of the flow, so the circle stays level
+          // with the heart and the header keeps its height.
+          <span className="absolute top-full left-1/2 mt-2 -translate-x-1/2 text-[9px] leading-none font-medium whitespace-nowrap text-muted-foreground tabular-nums">
+            {formatDriveTime(seconds)}
+          </span>
+        )}
+      </a>
+    )
+  }
+
+  return (
+    <>
+      <TooltipProvider>
+        <Tooltip>
+          <TooltipTrigger render={trigger} />
+          <TooltipContent className="text-xs leading-none" sideOffset={10}>
+            Directions
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+      <LocationConsentDialog open={showConsent} onOpenChange={setShowConsent} />
+      <LocationBlockedDialog open={showBlocked} onOpenChange={setShowBlocked} />
+    </>
   )
 }

@@ -10,6 +10,46 @@
 
   --animate-fade-in: fadeIn 0.5s ease-in;
   --animate-spin-slow: spin 2s linear infinite;
+  /* The location dialog's map: its radar sweep going round (rotation
+     only, so the compositor runs it), and each spot pin lit by it like a
+     flashlight (opacity only), as in the reference radar: a pin starts
+     coming up just behind the sweep's edge, is full a tenth of a turn
+     later (36deg), then dims to dark just after the sweep's tail has
+     left it (44%; the tail is at 30.56%, the 110deg SWEEP_DEG in
+     LocationMapIllustration as a share of the turn: keep them close).
+     The component sets the real durations inline. */
+  --animate-radar-sweep: spin 5s linear infinite;
+  --animate-radar-blip: radarBlip 5s linear infinite;
+
+  /* A ring growing out from the user to the sweep's edge, once a turn,
+     thinning as it goes (its stroke doesn't scale with it). */
+  --animate-radar-pulse: radarPulse 5s linear infinite;
+
+  @keyframes radarPulse {
+    0% {
+      transform: scale(0.06);
+      opacity: 0.9;
+      stroke-width: 2px;
+    }
+    100% {
+      transform: scale(1);
+      opacity: 0;
+      stroke-width: 0.75px;
+    }
+  }
+
+  @keyframes radarBlip {
+    0% {
+      opacity: 0;
+    }
+    10% {
+      opacity: 1;
+    }
+    44%,
+    100% {
+      opacity: 0;
+    }
+  }
 
   @keyframes fadeIn {
     0% {

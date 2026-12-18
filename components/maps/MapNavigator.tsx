@@ -5,6 +5,7 @@ import 'mapbox-gl/dist/mapbox-gl.css'
 import { usePathname } from 'next/navigation'
 import type { SpotSummary } from '@/api/sargo/interfaces/spot'
 import { FavoritesMenu } from '@/components/common/FavoritesMenu'
+import { LocationConsentPrompt } from '@/components/common/LocationConsentDialog'
 import { UserMenu } from '@/components/common/UserMenu'
 import { MultiviewsMenu } from '@/components/multiviews/MultiviewsMenu'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -247,6 +248,9 @@ export function MapNavigator(): React.JSX.Element {
         />
 
         {homeSpotOverlay}
+
+        {/* Asked once (until answered), after the map has loaded. */}
+        {isLoaded && <LocationConsentPrompt />}
 
         <LayersBar
           mapLayer={mapLayer}

@@ -7,6 +7,7 @@ import { useSaveSettings } from '@/hooks/useSaveSettings'
 import { recoverFromDeploySkew } from '@/lib/recoverFromDeploySkew'
 import { normalizeUserSettings } from '@/lib/userSettings'
 import { renderWithUser } from './renderWithUser'
+import { ANSWERED } from './locationConsentFixture'
 
 vi.mock('@/api/sargo/actions/user', () => ({ updateUserSettings: vi.fn() }))
 vi.mock('@/lib/recoverFromDeploySkew', () => ({
@@ -24,7 +25,10 @@ function setup() {
     settle.push(pending)
     return pending.promise
   })
-  const { result } = renderWithUser({ favorites: [1] }, useSaveSettings)
+  const { result } = renderWithUser(
+    { favorites: [1], ...ANSWERED },
+    useSaveSettings
+  )
   return {
     save: (...args: Parameters<typeof result.current.hook.save>) =>
       act(() => void result.current.hook.save(...args)),

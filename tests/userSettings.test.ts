@@ -6,6 +6,7 @@ import {
   isDevModeActive,
   normalizeUserSettings,
 } from '@/lib/userSettings'
+import { ANSWERED } from './locationConsentFixture'
 
 describe('normalizeUserSettings', () => {
   it.each([undefined, null, {}])('fills every default for %o', (settings) => {
@@ -14,9 +15,25 @@ describe('normalizeUserSettings', () => {
       favorites: [],
       multiviews: [],
       camObserverEnabled: true,
-      locationTrackingEnabled: true,
+      // Not asked yet, so off (see the location consent tests below).
+      locationTrackingEnabled: false,
       mapStyleMode: 'satellite',
     })
+  })
+
+  it('keeps location tracking off until the location dialog is answered', () => {
+    expect(normalizeUserSettings({}).locationTrackingEnabled).toBe(false)
+    // An answer to an older wording counts as not asked.
+    expect(
+      normalizeUserSettings({
+        locationConsent: { ...ANSWERED.locationConsent, version: 0 },
+      }).locationTrackingEnabled
+    ).toBe(false)
+    expect(normalizeUserSettings(ANSWERED).locationTrackingEnabled).toBe(true)
+    expect(
+      normalizeUserSettings({ ...ANSWERED, locationTrackingEnabled: false })
+        .locationTrackingEnabled
+    ).toBe(false)
   })
 
   it('keeps what the user picked', () => {

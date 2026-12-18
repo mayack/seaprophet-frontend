@@ -58,6 +58,7 @@ export function useUserLocation(
     clearLocation,
     locationDegraded,
     markLocationDegraded,
+    locationBlocked,
   } = useUser()
   const { dotRef, placeDot, removeDot, restoreDot } =
     useUserLocationDot(instance)
@@ -345,6 +346,30 @@ export function useUserLocation(
       void requestUserLocation()
     }
   }, [enabled, isLoaded, requestUserLocation, markLocationDegraded])
+
+  // A denial from anywhere (UserContext's background poll included, the
+  // Safari case where the button used to stay blue): UserContext has already
+  // dropped the coords, which removes the dot; here the button follows. Once
+  // something clears the block, drop back to idle so a click locates again.
+  // Adjusted while rendering (React's pattern for state that follows a prop),
+  // so the button never shows a frame of the old state.
+  const [seenBlocked, setSeenBlocked] = useState(locationBlocked)
+  if (seenBlocked !== locationBlocked) {
+    setSeenBlocked(locationBlocked)
+    if (locationBlocked) {
+      setLocationState('permission-denied')
+      setRetryCount(0)
+    } else if (locationState === 'permission-denied') {
+      setLocationState('idle')
+    }
+  }
+  // …and anything in flight for the old state stops.
+  useEffect(() => {
+    if (!locationBlocked) return
+    if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
+    retryTimerRef.current = null
+    cameraRef.current?.cancelRecenter()
+  }, [locationBlocked, cameraRef])
 
   // Reflect limp mode in the locate button by folding it into locationState =
   // 'error' (so the button rendering needs no extra cases — red + retry). We

@@ -38,6 +38,12 @@ export interface UserSettings {
    */
   locationTrackingEnabled?: boolean
   /**
+   * The user's answer to the one-time location dialog. Absent (or from an
+   * older `version`) means not asked yet: tracking stays off until answered.
+   * See `lib/userSettings.ts`.
+   */
+  locationConsent?: LocationConsent
+  /**
    * User's personal "home break". Anchors the map when geolocation is off and
    * renders as a persistent marker. Unset for existing users — they fall back
    * to the Peniche default (see `lib/homeSpot.ts`).
@@ -55,6 +61,14 @@ export interface Multiview {
   name: string
   /** Spots whose webcams it shows, in order (see CONFIG.multiviews for limits). */
   spotIds: number[]
+}
+
+export interface LocationConsent {
+  choice: 'allowed' | 'declined'
+  /** Which wording was answered (LOCATION_CONSENT_VERSION when asked). */
+  version: number
+  /** When it was answered, ISO 8601. */
+  at: string
 }
 
 export interface HomeSpot {

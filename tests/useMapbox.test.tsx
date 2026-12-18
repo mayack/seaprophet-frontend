@@ -7,6 +7,7 @@ import { UserProvider } from '@/contexts/UserContext'
 import { useMapbox } from '@/components/maps/useMapbox'
 import { normalizeUserSettings } from '@/lib/userSettings'
 import { CONFIG } from '@/constants/config'
+import { ANSWERED } from './locationConsentFixture'
 
 type LngLat = [number, number]
 
@@ -197,7 +198,7 @@ const tick = (ms = 0): Promise<void> =>
 
 let rerender: (options: UseMapboxOptions) => void = () => {}
 async function show(options: UseMapboxOptions = {}): Promise<void> {
-  const settings = normalizeUserSettings({})
+  const settings = normalizeUserSettings(ANSWERED)
   const tree = (o: UseMapboxOptions): React.JSX.Element => (
     <UserProvider initialUserData={{ username: 'ana', email: '', settings }}>
       <Probe handle={view} center={HOME} showUserLocation {...options} {...o} />
@@ -246,14 +247,20 @@ describe('useMapbox', () => {
     Object.defineProperty(navigator, 'permissions', {
       configurable: true,
       value: {
+        // One status per page, notifying every listener, like a browser:
+        // UserContext and the map each listen.
         query: async () => {
+          if (permission) return permission
+          const listeners = new Set<() => void>()
           const status = {
             state: startingPermission,
-            change: (): void => {},
+            change: (): void => listeners.forEach((listener) => listener()),
             addEventListener: (_: string, listener: () => void) => {
-              status.change = listener
+              listeners.add(listener)
             },
-            removeEventListener: () => {},
+            removeEventListener: (_: string, listener: () => void) => {
+              listeners.delete(listener)
+            },
           }
           permission = status
           return status
@@ -380,6 +387,39 @@ describe('useMapbox', () => {
     })
     await locate(BEACH)
     expect(map().dot).toEqual(BEACH)
+  })
+
+  it('drops the dot when a background refresh is denied', async () => {
+    // Safari: its Permissions API never reports the denial, so the refresh's
+    // own PERMISSION_DENIED is the only signal. It used to just stop polling,
+    // leaving the dot and a blue button.
+    await show()
+    await load()
+    await locate(BEACH)
+    expect(state()).toBe('centered')
+
+    await tick(30_000)
+    await fail(1)
+    expect(map().dot).toBeUndefined()
+    expect(state()).toBe('permission-denied')
+  })
+
+  it('stops waiting for a late fix when access stays denied', async () => {
+    // Chrome on macOS can report a denial and then deliver the fix anyway, so
+    // with the site allowed a denial is first waited out. When no fix comes
+    // (the OS or an extension blocks it) the denial stands instead of
+    // spinning on as timeouts.
+    startingPermission = 'granted'
+    await show()
+    await load()
+    await locate(BEACH)
+
+    await tick(30_000)
+    await fail(1)
+    expect(map().dot).toEqual(BEACH)
+    await tick(12_000)
+    expect(map().dot).toBeUndefined()
+    expect(state()).toBe('permission-denied')
   })
 
   it('removes the dot when tracking is turned off, and locates when on', async () => {

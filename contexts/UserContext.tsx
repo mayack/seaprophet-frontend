@@ -2,7 +2,11 @@
 
 import type { User, UserSettings } from '@/api/sargo/interfaces/user'
 import { CONFIG } from '@/constants/config'
-import { normalizeUserSettings } from '@/lib/userSettings'
+import {
+  isWebKitBrowser,
+  queryGeolocationPermission,
+} from '@/lib/locationPermission'
+import { isLocationTrackingOn, normalizeUserSettings } from '@/lib/userSettings'
 import {
   createContext,
   useContext,
@@ -43,6 +47,12 @@ interface UserContextType {
   // success.
   locationDegraded: boolean
   markLocationDegraded: (degraded: boolean) => void
+  // The browser (or the OS, or an extension) refuses location to this site.
+  // Set by any request that ends in PERMISSION_DENIED (background poll,
+  // locate button, anything) and, outside WebKit, by the Permissions API;
+  // cleared by any fix and by the Permissions API reporting it allowed again.
+  // Every location UI reads this one flag (see the location research report).
+  locationBlocked: boolean
 }
 
 interface StoredLocation {
@@ -110,14 +120,7 @@ function parseGeolocationError(
 // failure (no API, query rejected) counts as not granted, so a denial is taken
 // at face value.
 async function isGeolocationPermissionGranted(): Promise<boolean> {
-  try {
-    const status = await navigator.permissions?.query({
-      name: 'geolocation' as PermissionName,
-    })
-    return status?.state === 'granted'
-  } catch {
-    return false
-  }
+  return (await queryGeolocationPermission())?.state === 'granted'
 }
 
 export function UserProvider({
@@ -164,6 +167,29 @@ export function UserProvider({
     }
   }, [])
 
+  const clearLocation = useCallback(() => {
+    setUserData((prev) =>
+      prev.latitude == null && prev.longitude == null
+        ? prev
+        : { ...prev, latitude: undefined, longitude: undefined }
+    )
+    setLastLocationUpdate(null)
+    try {
+      sessionStorage.removeItem(LOCATION_CACHE_KEY)
+    } catch (error) {
+      console.error('Error clearing location cache:', error)
+    }
+  }, [])
+
+  const [locationBlocked, setLocationBlocked] = useState(false)
+
+  // The one place a denial is handled, whoever asked: drop the position (so no
+  // stale dot, distance or drive time stays behind) and flag it for every UI.
+  const handleLocationDenied = useCallback((): void => {
+    setLocationBlocked(true)
+    clearLocation()
+  }, [clearLocation])
+
   const requestLocation = useCallback(
     async (forceFresh: boolean = false) => {
       // `forceFresh` skips our sessionStorage cache (the OS `maximumAge` below
@@ -199,8 +225,13 @@ export function UserProvider({
         const position = await new Promise<GeolocationPosition>(
           (resolve, reject) => {
             const timeout = timeouts.standard
+            // Set when a PERMISSION_DENIED arrived while the site permission
+            // read `granted` (see below).
+            let deniedWhileGranted: GeolocationPositionError | null = null
             const timeoutId = setTimeout(() => {
-              reject(new Error('Location request timed out'))
+              reject(
+                deniedWhileGranted ?? new Error('Location request timed out')
+              )
             }, timeout + 2000)
 
             navigator.geolocation.getCurrentPosition(
@@ -212,18 +243,22 @@ export function UserProvider({
                 // Some browsers (seen in Chrome on macOS) report
                 // PERMISSION_DENIED for a request and then deliver the position
                 // for it anyway, while the site permission reads `granted`.
-                // Taking that first error as a real denial locks the locate
-                // button and stops polling. So when the site permission is
-                // granted, keep waiting: a late fix resolves the promise, and if
-                // none comes the timer above rejects it as a timeout, which
-                // retries rather than locking.
+                // So when the site permission is granted, wait for a late fix
+                // — but only until the timer above. The other known causes of
+                // this mismatch (macOS or Windows blocking the browser, an
+                // extension overriding geolocation) never deliver one, and
+                // retrying them as timeouts kept the button spinning; once the
+                // wait runs out the denial stands.
                 if (err.code !== err.PERMISSION_DENIED) {
                   clearTimeout(timeoutId)
                   reject(err)
                   return
                 }
                 void isGeolocationPermissionGranted().then((granted) => {
-                  if (granted) return
+                  if (granted) {
+                    deniedWhileGranted = err
+                    return
+                  }
                   clearTimeout(timeoutId)
                   reject(err)
                 })
@@ -247,6 +282,7 @@ export function UserProvider({
 
         setUserData((prev) => ({ ...prev, latitude, longitude }))
         storeLocation(latitude, longitude)
+        setLocationBlocked(false)
         isLocatingRef.current = false
 
         return { latitude, longitude }
@@ -256,25 +292,12 @@ export function UserProvider({
         // real signal. Callers decide what a failure means.
         const kind = parseGeolocationError(error)
         isLocatingRef.current = false
+        if (kind === 'permission') handleLocationDenied()
         return { error: kind }
       }
     },
-    [storeLocation]
+    [storeLocation, handleLocationDenied]
   )
-
-  const clearLocation = useCallback(() => {
-    setUserData((prev) =>
-      prev.latitude == null && prev.longitude == null
-        ? prev
-        : { ...prev, latitude: undefined, longitude: undefined }
-    )
-    setLastLocationUpdate(null)
-    try {
-      sessionStorage.removeItem(LOCATION_CACHE_KEY)
-    } catch (error) {
-      console.error('Error clearing location cache:', error)
-    }
-  }, [])
 
   // Clear expired location on mount. Deferred a frame so state isn't set
   // synchronously inside the effect body.
@@ -318,8 +341,33 @@ export function UserProvider({
 
   // Opt-out switch (Settings → Location): when off, no requests, no polling, no
   // dot — even with browser permission granted. Defaults to on.
-  const locationTrackingEnabled =
-    userData.settings?.locationTrackingEnabled !== false
+  const locationTrackingEnabled = isLocationTrackingOn(userData.settings)
+
+  // Outside WebKit the Permissions API is a usable hint: a block made in the
+  // browser's site settings (or Chrome's auto-block) shows here before any
+  // request fails. Initially only a denial is taken from it, so it can't
+  // clear a denial a real request just reported; later changes count both
+  // ways (unblocking in site settings clears the flag).
+  useEffect(() => {
+    if (!locationTrackingEnabled || isWebKitBrowser()) return
+    let status: PermissionStatus | null = null
+    let cancelled = false
+    const handleChange = (): void => {
+      if (!status) return
+      if (status.state === 'denied') handleLocationDenied()
+      else setLocationBlocked(false)
+    }
+    void queryGeolocationPermission().then((result) => {
+      if (cancelled || !result) return
+      status = result
+      if (result.state === 'denied') handleLocationDenied()
+      result.addEventListener('change', handleChange)
+    })
+    return (): void => {
+      cancelled = true
+      status?.removeEventListener('change', handleChange)
+    }
+  }, [locationTrackingEnabled, handleLocationDenied])
 
   // Limp mode: location acquisition is failing. Flipped here by repeated poll
   // failures, and by the map's retry flow via markLocationDegraded. Any success
@@ -466,6 +514,7 @@ export function UserProvider({
       clearLocation,
       locationDegraded,
       markLocationDegraded,
+      locationBlocked,
     }),
     [
       userData,
@@ -475,6 +524,7 @@ export function UserProvider({
       clearLocation,
       locationDegraded,
       markLocationDegraded,
+      locationBlocked,
     ]
   )
 
