@@ -103,7 +103,6 @@ export function SpotDetailHeader({
       {/* Top-aligned with the breadcrumb, so the drive time under the car
           sits inside the header rather than hanging below the title. */}
       <div className="flex shrink-0 items-center gap-2 self-start">
-        {location && <DirectionsButton spotId={spotId} location={location} />}
         {spotId && (
           <TooltipProvider>
             <Tooltip>
@@ -127,6 +126,7 @@ export function SpotDetailHeader({
             </Tooltip>
           </TooltipProvider>
         )}
+        {location && <DirectionsButton spotId={spotId} location={location} />}
       </div>
     </div>
   )

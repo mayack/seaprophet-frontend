@@ -10,7 +10,6 @@ import thumbSatelliteDark from '@/app/thumbnail-satellite-dark.webp'
 import { Button } from '@/components/ui/button'
 import {
   Field,
-  FieldContent,
   FieldDescription,
   FieldGroup,
   FieldLabel,
@@ -223,57 +222,63 @@ export function GeneralSettings(): React.JSX.Element {
         <>
           <FieldSeparator />
           <Field orientation="horizontal">
-            <FieldContent>
-              <FieldLabel>Directions</FieldLabel>
-              <FieldDescription>
-                Google Maps needs its app installed.
-              </FieldDescription>
-            </FieldContent>
-            <Tabs
-              value={directionsApp}
-              onValueChange={(value) => {
-                if (value === directionsApp) return
-                void save(
-                  { directionsApp: value as DirectionsApp },
-                  { success: 'Directions app updated' }
-                )
-              }}
-            >
-              <TabsList>
-                {DIRECTIONS_OPTIONS.map(({ value, label }) => (
-                  <TabsTrigger
-                    key={value}
-                    value={value}
-                    disabled={isSaving('directionsApp')}
-                    className={SETTINGS_TAB_FOCUS}
-                  >
-                    {label}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
+            <FieldLabel>Directions</FieldLabel>
+            <div className="flex flex-col items-end gap-2">
+              <Tabs
+                value={directionsApp}
+                onValueChange={(value) => {
+                  if (value === directionsApp) return
+                  void save(
+                    { directionsApp: value as DirectionsApp },
+                    { success: 'Directions app updated' }
+                  )
+                }}
+              >
+                <TabsList>
+                  {DIRECTIONS_OPTIONS.map(({ value, label }) => (
+                    <TabsTrigger
+                      key={value}
+                      value={value}
+                      disabled={isSaving('directionsApp')}
+                      className={SETTINGS_TAB_FOCUS}
+                    >
+                      {label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
+              {directionsApp === 'google' && (
+                <FieldDescription className="text-right">
+                  Needs the Google Maps app installed.
+                </FieldDescription>
+              )}
+            </div>
           </Field>
         </>
       )}
 
-      <FieldSeparator />
-      <Field orientation="horizontal">
-        <FieldLabel htmlFor="dev-mode">Dev mode</FieldLabel>
-        <Switch
-          id="dev-mode"
-          checked={settings.camObserverEnabled}
-          disabled={!devModeAccess || isSaving('camObserverEnabled')}
-          onCheckedChange={(enabled) => {
-            if (!devModeAccess) return
-            void save(
-              { camObserverEnabled: enabled },
-              {
-                success: enabled ? 'Dev mode enabled' : 'Dev mode disabled',
-              }
-            )
-          }}
-        />
-      </Field>
+      {/* Only users with dev mode access see the toggle. */}
+      {devModeAccess && (
+        <>
+          <FieldSeparator />
+          <Field orientation="horizontal">
+            <FieldLabel htmlFor="dev-mode">Dev mode</FieldLabel>
+            <Switch
+              id="dev-mode"
+              checked={settings.camObserverEnabled}
+              disabled={isSaving('camObserverEnabled')}
+              onCheckedChange={(enabled) => {
+                void save(
+                  { camObserverEnabled: enabled },
+                  {
+                    success: enabled ? 'Dev mode enabled' : 'Dev mode disabled',
+                  }
+                )
+              }}
+            />
+          </Field>
+        </>
+      )}
 
       {/* Phones: the sidebar is a tab strip, so it goes here. */}
       <AppVersion className="justify-center pt-4 sm:hidden" />
