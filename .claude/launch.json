@@ -8,6 +8,12 @@
       "port": 3000
     },
     {
+      "name": "frontend-dev-3100",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "--", "--port", "3100"],
+      "port": 3100
+    },
+    {
       "name": "spell-v2-dev",
       "runtimeExecutable": "npm",
       "runtimeArgs": [

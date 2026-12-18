@@ -141,16 +141,16 @@ export function SpotSummaryCard({
         {/* Title + webcam icon share the row: the title needs min-w-0 INSIDE
             the flex row (flex items default to min-width:auto and refuse to
             shrink below their content, which would push the icon out instead
-            of truncating the name). Icon follows the name directly (no
-            flex-1 on the title) and is shrink-0 so long names ellipsize
-            against it. */}
+            of truncating the name). The icon is pinned to the card's right
+            edge (ml-auto) and is shrink-0 so long names ellipsize against
+            it. */}
         <div className="flex w-full min-w-0 items-center gap-1.5">
           <ItemTitle className="block min-w-0 truncate whitespace-nowrap [-webkit-line-clamp:unset]">
             {spot.name}
           </ItemTitle>
           {spot.webcam && (
             <Video
-              className="size-3.5 shrink-0 text-muted-foreground"
+              className="ml-auto size-3.5 shrink-0 text-muted-foreground"
               strokeWidth={1.75}
             />
           )}
