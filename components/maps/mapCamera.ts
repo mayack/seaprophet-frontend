@@ -3,6 +3,7 @@
 import type mapboxgl from 'mapbox-gl'
 import { CONFIG } from '@/constants/config'
 import { isUserCloseToLocation } from './utils'
+import { QUIET_CLUSTERS } from './clusterTransitions'
 
 type LngLat = [number, number]
 
@@ -143,12 +144,15 @@ export class MapCamera {
     this.markTakeover()
     this.cancelRecenter()
     this.map.stop()
-    this.map.flyTo({
-      center: coords,
-      zoom: Math.max(this.map.getZoom(), HOME_MIN_ZOOM),
-      duration: LOCATION_FLY_MS,
-      essential: true,
-    })
+    this.map.flyTo(
+      {
+        center: coords,
+        zoom: Math.max(this.map.getZoom(), HOME_MIN_ZOOM),
+        duration: LOCATION_FLY_MS,
+        essential: true,
+      },
+      QUIET_CLUSTERS
+    )
   }
 
   // ── Spot focus (card always wins the camera) ──────────────────────────────
@@ -174,11 +178,14 @@ export class MapCamera {
         this.focusPaddingKey = input.paddingKey
         this.map.stop()
         if (jump) {
-          this.map.jumpTo({
-            center: input.center,
-            zoom: targetZoom,
-            padding: input.padding,
-          })
+          this.map.jumpTo(
+            {
+              center: input.center,
+              zoom: targetZoom,
+              padding: input.padding,
+            },
+            QUIET_CLUSTERS
+          )
           return
         }
         this.moveToSpot(input.center, targetZoom, input.padding, needsZoomIn)
@@ -202,13 +209,16 @@ export class MapCamera {
     if (input.paddingKey !== this.focusPaddingKey) {
       this.focusPaddingKey = input.paddingKey
       this.map.stop()
-      this.map.easeTo({
-        center: input.center,
-        zoom: targetZoom,
-        padding: input.padding,
-        duration: SPOT_REFRAME_MS,
-        essential: true,
-      })
+      this.map.easeTo(
+        {
+          center: input.center,
+          zoom: targetZoom,
+          padding: input.padding,
+          duration: SPOT_REFRAME_MS,
+          essential: true,
+        },
+        QUIET_CLUSTERS
+      )
     }
   }
 
@@ -231,13 +241,16 @@ export class MapCamera {
       return
     }
     this.map.stop()
-    this.map.easeTo({
-      center,
-      zoom,
-      padding: { top: 0, bottom: 0, left: 0, right: 0 },
-      duration: SPOT_RESTORE_MS,
-      essential: true,
-    })
+    this.map.easeTo(
+      {
+        center,
+        zoom,
+        padding: { top: 0, bottom: 0, left: 0, right: 0 },
+        duration: SPOT_RESTORE_MS,
+        essential: true,
+      },
+      QUIET_CLUSTERS
+    )
   }
 
   /** Reset focus tracking without moving (panel closed without a camera reset).
@@ -263,22 +276,28 @@ export class MapCamera {
     if (needsZoomIn) {
       // Zooming in reads better as a flyTo; a same-zoom pan as an easeTo (less
       // label churn).
-      this.map.flyTo({
-        center,
-        zoom,
-        padding,
-        duration: SPOT_FLY_MS,
-        curve: 1,
-        essential: true,
-      })
+      this.map.flyTo(
+        {
+          center,
+          zoom,
+          padding,
+          duration: SPOT_FLY_MS,
+          curve: 1,
+          essential: true,
+        },
+        QUIET_CLUSTERS
+      )
     } else {
-      this.map.easeTo({
-        center,
-        zoom,
-        padding,
-        duration: SPOT_PAN_MS,
-        essential: true,
-      })
+      this.map.easeTo(
+        {
+          center,
+          zoom,
+          padding,
+          duration: SPOT_PAN_MS,
+          essential: true,
+        },
+        QUIET_CLUSTERS
+      )
     }
   }
 

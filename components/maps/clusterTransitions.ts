@@ -23,6 +23,15 @@ import Supercluster from 'supercluster'
 export const GHOST_PIN_STATE = 'ghostPin'
 export const GHOST_CLUSTER_STATE = 'ghostCluster'
 
+/**
+ * Event data for a camera move that should not animate clusters: pass it as
+ * the second argument of flyTo/easeTo/jumpTo. Mapbox hands it to every
+ * `zoom` event of that move. A flight to a spot crosses many clustering
+ * levels; animating each one leaves pins bursting out after the camera has
+ * landed, so those moves just let GL redraw.
+ */
+export const QUIET_CLUSTERS = { quietClusters: true } as const
+
 const SPLIT_DURATION_MS = 420
 const MERGE_DURATION_MS = 380
 /** More changing markers than this and the jump is too big to animate well. */
@@ -278,7 +287,7 @@ export class ClusterTransitions {
     return this.index
   }
 
-  private readonly onZoom = (): void => {
+  private readonly onZoom = (event: object): void => {
     if (this.features.length === 0) return
     const zoom = this.clusterZoom()
     if (this.shownZoom === null) {
@@ -288,6 +297,12 @@ export class ClusterTransitions {
     if (zoom === this.shownZoom) return
     const from = this.shownZoom
     this.shownZoom = zoom
+    if ('quietClusters' in event && event.quietClusters) {
+      // Also ends an animation already playing, so its copies don't trail
+      // behind the flight.
+      this.stop()
+      return
+    }
     this.start(from, zoom)
   }
 
