@@ -6,14 +6,29 @@ import {
   ensureSpotLayerImages,
   isSpotLayerImageId,
   removeSpotLayerImages,
-  spotClusterImageId,
+  addClusterCountImage,
+  clusterCountImage,
+  clusterCountImageExpression,
+  clusterCountImageId,
+  isClusterCountImageId,
+  whenClusterCountImageReady,
+  preloadClusterCountImages,
   spotPinImageExpression,
   spotPinHoverTooltipOffsetPx,
   clusterHoverTooltipOffsetPx,
   spotPinIconSizeExpression,
   clusterIconSizeExpression,
+  clusterDisplayRadiusPx,
+  spotPinDisplayRadiusPx,
+  spotPinImageId,
+  spotLayerImage,
 } from './spotLayerIcons'
-import { getMapThemeColors } from './mapThemeColors'
+import {
+  ClusterTransitions,
+  GHOST_CLUSTER_STATE,
+  GHOST_PIN_STATE,
+  type SpotPointFeature,
+} from './clusterTransitions'
 import { canUseHoverTooltips } from '@/lib/pointerCapabilities'
 
 export const SPOTS_SOURCE_ID = 'spots'
@@ -218,29 +233,12 @@ async function whenStyleReady(map: mapboxgl.Map): Promise<void> {
 
 interface SpotPointFeatureCollection {
   type: 'FeatureCollection'
-  features: Array<{
-    type: 'Feature'
-    id: number
-    geometry: {
-      type: 'Point'
-      coordinates: [number, number]
-    }
-    properties: {
-      id: number
-      name: string
-      hasWebcam: number
-    }
-  }>
+  features: SpotPointFeature[]
 }
 
 export interface SpotLayerState {
   listenersAttached: boolean
   hoverPopup: mapboxgl.Popup | null
-}
-
-function clusterTextColor(): string {
-  // Contrast against cluster fill (`--foreground`).
-  return getMapThemeColors().background
 }
 
 function unclusteredFilter(): mapboxgl.FilterSpecification {
@@ -263,40 +261,40 @@ function unclusteredPinLayout(): mapboxgl.SymbolLayerSpecification['layout'] {
   }
 }
 
-function clusterTextSizeExpression(): mapboxgl.ExpressionSpecification {
-  const base = CONFIG.map.clusters.textSize
-  return [
-    'interpolate',
-    ['linear'],
-    ['get', 'point_count'],
-    2,
-    base,
-    10,
-    base + 1,
-    25,
-    base + 2,
-    50,
-    base + 3,
-    100,
-    base + 4,
-    250,
-    base + 5,
-  ]
+/** Opacity that drops to 0 while a split/merge animation stands in for it. */
+function ghostableOpacity(stateKey: string): mapboxgl.ExpressionSpecification {
+  return ['case', ['boolean', ['feature-state', stateKey], false], 0, 1]
+}
+
+function ensureClusterTransitions(map: mapboxgl.Map): ClusterTransitions {
+  return ClusterTransitions.forMap(map, {
+    sourceId: SPOTS_SOURCE_ID,
+    clusterRadius: clusterRadiusPx(),
+    clusterMinPoints: CONFIG.map.clusters.minPoints,
+    clusterMaxZoom: MAPBOX_MAX_ZOOM,
+    image: ({ cluster, id, label, hasWebcam }) =>
+      cluster
+        ? clusterCountImage(label)
+        : spotLayerImage(
+            spotPinImageId(
+              id === selectedSpotId,
+              hasWebcam ? 'camera' : 'waves'
+            )
+          ),
+    diameterPx: ({ cluster, count }, zoom) =>
+      2 *
+      (cluster ? clusterDisplayRadiusPx(count) : spotPinDisplayRadiusPx(zoom)),
+  })
 }
 
 function clusterSymbolLayout(): mapboxgl.SymbolLayerSpecification['layout'] {
   return {
-    'icon-image': spotClusterImageId(),
+    // The count is drawn into the image (see clusterCountImage), no text field.
+    'icon-image': clusterCountImageExpression(),
     'icon-size': clusterIconSizeExpression(),
     'icon-anchor': 'center',
     'icon-allow-overlap': true,
     'icon-ignore-placement': true,
-    'text-field': ['get', 'point_count_abbreviated'],
-    'text-font': ['DIN Pro Medium', 'Arial Unicode MS Bold'],
-    'text-size': clusterTextSizeExpression(),
-    'text-anchor': 'center',
-    'text-allow-overlap': true,
-    'text-ignore-placement': true,
   }
 }
 
@@ -390,7 +388,7 @@ async function ensureSpotLayersInner(map: mapboxgl.Map): Promise<void> {
       filter: ['has', 'point_count'],
       layout: clusterSymbolLayout(),
       paint: {
-        'text-color': clusterTextColor(),
+        'icon-opacity': ghostableOpacity(GHOST_CLUSTER_STATE),
       },
     })
   }
@@ -402,8 +400,13 @@ async function ensureSpotLayersInner(map: mapboxgl.Map): Promise<void> {
       source: SPOTS_SOURCE_ID,
       filter: unclusteredFilter(),
       layout: unclusteredPinLayout(),
+      paint: {
+        'icon-opacity': ghostableOpacity(GHOST_PIN_STATE),
+      },
     })
   }
+
+  ensureClusterTransitions(map)
 
   // Load the icon images and (re-)apply icon-image/colors AFTER the layers
   // exist. This is what a theme switch does, and it's the step that makes the
@@ -433,11 +436,6 @@ function applyClusterSizeLayout(map: mapboxgl.Map): void {
     'icon-size',
     clusterIconSizeExpression()
   )
-  map.setLayoutProperty(
-    SPOTS_CLUSTERS_LAYER_ID,
-    'text-size',
-    clusterTextSizeExpression()
-  )
 }
 
 /**
@@ -460,6 +458,19 @@ function ensureMissingImageListener(map: mapboxgl.Map): void {
   missingImageAttached.set(map, true)
   let reloading = false
   map.on('styleimagemissing', (event: { id: string }): void => {
+    if (isClusterCountImageId(event.id)) {
+      // Made on demand. Before the circle image and the font have loaded,
+      // draw it once they have: adding it later re-lays-out the tiles.
+      if (addClusterCountImage(map, event.id)) return
+      const label = event.id.slice(clusterCountImageId('').length)
+      void Promise.all([
+        whenClusterCountImageReady(label),
+        reloading ? undefined : ensureSpotLayerImages(map),
+      ])
+        .then(() => addClusterCountImage(map, event.id))
+        .catch(() => {})
+      return
+    }
     if (!isSpotLayerImageId(event.id) || reloading) return
     reloading = true
     void ensureSpotLayerImages(map)
@@ -497,7 +508,14 @@ function pushSpotLayerData(map: mapboxgl.Map): void {
 
   lastSpotDataSignature = signature
   lastSpotDataSource = source
-  source.setData(spotsToFeatureCollection(lastSpotsForLayers))
+  const data = spotsToFeatureCollection(lastSpotsForLayers)
+  source.setData(data)
+  // Same features, same order: the animation's index clusters as GL does.
+  const transitions = ensureClusterTransitions(map)
+  transitions.setData(data.features)
+  void preloadClusterCountImages(map, transitions.clusterLabels()).catch(
+    () => {}
+  )
   // The persistent repaint listener (attached in ensureSpotLayers) fires when
   // the worker finishes clustering this data — no per-push one-shot needed.
 }
@@ -526,12 +544,7 @@ export async function updateSpotLayerTheme(map: mapboxgl.Map): Promise<void> {
     map.setLayoutProperty(
       SPOTS_CLUSTERS_LAYER_ID,
       'icon-image',
-      spotClusterImageId()
-    )
-    map.setPaintProperty(
-      SPOTS_CLUSTERS_LAYER_ID,
-      'text-color',
-      clusterTextColor()
+      clusterCountImageExpression()
     )
     applyClusterSizeLayout(map)
   }
@@ -703,6 +716,7 @@ export function resetSpotLayerState(state: SpotLayerState): void {
 
 export function removeSpotLayers(map: mapboxgl.Map): void {
   detachSpotLayerInteractions(map)
+  ClusterTransitions.removeFrom(map)
   resetSpotLayerDataCache()
   selectedSpotId = null
   for (const layerId of [SPOTS_UNCLUSTERED_LAYER_ID, SPOTS_CLUSTERS_LAYER_ID]) {

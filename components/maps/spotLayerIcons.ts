@@ -257,6 +257,199 @@ export function spotPinIconSizeExpression(): mapboxgl.ExpressionSpecification {
   ]
 }
 
+/**
+ * The loaded image behind each id, kept so the cluster split/merge animation
+ * can draw its DOM copies of the markers from the very same pictures.
+ */
+const loadedSpotImages = new Map<string, HTMLImageElement>()
+
+/** The decoded picture GL draws for one of the fixed pin/cluster ids. */
+export function spotLayerImage(id: string): HTMLImageElement | null {
+  const image = loadedSpotImages.get(id)
+  return image?.complete ? image : null
+}
+
+const CLUSTER_COUNT_IMAGE_PREFIX = 'spot-cluster-count-'
+
+/** [point_count, count text size in screen px] stops: a step per band. */
+function clusterTextSizeStops(): Array<readonly [number, number]> {
+  const base = CONFIG.map.clusters.textSize
+  return [2, 10, 25, 50, 100, 250].map(
+    (count, step) => [count, base + step] as const
+  )
+}
+
+/**
+ * The cluster's count is part of its picture, not a GL text field: one image
+ * per label, drawn on a canvas in the page's own Inter. GL's text would set it
+ * from Mapbox's glyph files, a different cut of Inter, and the split/merge
+ * animation's DOM copies (which draw this same canvas) would visibly change
+ * font as GL took back over. Images are made on demand, as GL asks for them.
+ */
+export function clusterCountImageExpression(): mapboxgl.ExpressionSpecification {
+  return [
+    'concat',
+    CLUSTER_COUNT_IMAGE_PREFIX,
+    ['to-string', ['get', 'point_count_abbreviated']],
+  ]
+}
+
+export function clusterCountImageId(label: string): string {
+  return `${CLUSTER_COUNT_IMAGE_PREFIX}${label}`
+}
+
+export function isClusterCountImageId(id: string): boolean {
+  return id.startsWith(CLUSTER_COUNT_IMAGE_PREFIX)
+}
+
+/** Labels are `point_count_abbreviated`: past 999 they read "1.2k". */
+function pointCountForLabel(label: string): number {
+  const count = Number(label)
+  return Number.isFinite(count) ? count : 1000
+}
+
+function clusterCountFont(pixelSize: number): string {
+  const family =
+    typeof document === 'undefined'
+      ? 'sans-serif'
+      : getComputedStyle(document.body).fontFamily || 'sans-serif'
+  // Regular, not medium: white on the dark circle reads heavier than the
+  // weight says.
+  return `400 ${pixelSize}px ${family}`
+}
+
+/** The cluster circle's CSS size at icon-size 1. */
+function clusterLogicalSize(): number {
+  return clusterPixelSize() / SPOT_PIN_IMAGE_PIXEL_RATIO
+}
+
+/**
+ * Image pixels per CSS pixel for the count images. GL enlarges a cluster by
+ * its icon-size (up to ~1.6×), and an enlarged bitmap blurs, which fattens
+ * the digits: drawn with enough pixels for the screen's density times that,
+ * the image is only ever shrunk.
+ */
+function clusterCountPixelRatio(label: string): number {
+  const deviceRatio =
+    typeof window === 'undefined' ? 2 : window.devicePixelRatio || 1
+  // Per label: small clusters, the most of them, show near 1×, so they need
+  // far fewer pixels (and atlas memory) than the biggest.
+  const iconSize = clusterIconSizeAtPointCount(pointCountForLabel(label))
+  return Math.max(2, Math.ceil(deviceRatio * iconSize))
+}
+
+/** Count text size in the image's own pixels for this label. */
+function clusterCountTextPx(label: string, pixelRatio: number): number {
+  const count = pointCountForLabel(label)
+  // GL scales the whole image by icon-size; the text keeps its screen size.
+  return (
+    (lerpStops(clusterTextSizeStops(), count) * pixelRatio) /
+    clusterIconSizeAtPointCount(count)
+  )
+}
+
+const clusterCountImages = new Map<string, HTMLCanvasElement>()
+
+/**
+ * The cluster picture with `label` in it, or null until the circle image and
+ * the page's font have loaded (see `whenClusterCountImagesReady`).
+ */
+export function clusterCountImage(label: string): HTMLCanvasElement | null {
+  const cached = clusterCountImages.get(label)
+  if (cached) return cached
+
+  const circle = spotLayerImage(SPOT_CLUSTER_IMAGE)
+  if (!circle) return null
+  const size = Math.round(clusterLogicalSize() * clusterCountPixelRatio(label))
+  const pixelRatio = size / clusterLogicalSize()
+  const font = clusterCountFont(clusterCountTextPx(label, pixelRatio))
+  if (!document.fonts.check(font, label)) return null
+
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const context = canvas.getContext('2d')
+  if (!context) return null
+  // The circle is an SVG image, so drawing it larger stays sharp.
+  context.drawImage(circle, 0, 0, size, size)
+  context.font = font
+  context.fillStyle = getMapThemeColors().background
+  context.textAlign = 'center'
+  context.textBaseline = 'alphabetic'
+  // Centre the digits' ink, not the font's line box.
+  const metrics = context.measureText(label)
+  const baseline =
+    size / 2 +
+    (metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent) / 2
+  context.fillText(label, size / 2, baseline)
+
+  clusterCountImages.set(label, canvas)
+  return canvas
+}
+
+/** Resolves once `clusterCountImage(label)` can draw. */
+export async function whenClusterCountImageReady(label: string): Promise<void> {
+  const pixelRatio = clusterCountPixelRatio(label)
+  await document.fonts.load(
+    clusterCountFont(clusterCountTextPx(label, pixelRatio)),
+    label
+  )
+}
+
+function canvasImageData(canvas: HTMLCanvasElement): ImageData | null {
+  return (
+    canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height) ??
+    null
+  )
+}
+
+/** Give GL the count image `id` asks for; false if it can't be drawn yet. */
+export function addClusterCountImage(map: mapboxgl.Map, id: string): boolean {
+  if (map.hasImage(id)) return true
+  const canvas = clusterCountImage(id.slice(CLUSTER_COUNT_IMAGE_PREFIX.length))
+  const data = canvas && canvasImageData(canvas)
+  if (!data) return false
+  map.addImage(id, data, {
+    pixelRatio: canvas.width / clusterLogicalSize(),
+  })
+  return true
+}
+
+/**
+ * Add the count images for every label the clustering can show, before GL
+ * asks: one it has to ask for (styleimagemissing) makes it lay the spots'
+ * tiles out again once the image lands, which holds up pins and clusters.
+ */
+export async function preloadClusterCountImages(
+  map: mapboxgl.Map,
+  labels: string[]
+): Promise<void> {
+  const missing = labels.filter(
+    (label) => !map.hasImage(clusterCountImageId(label))
+  )
+  if (missing.length === 0) return
+  // One face and weight for every label: a single load covers them all.
+  await whenClusterCountImageReady(missing[0])
+  if (!spotLayerImage(SPOT_CLUSTER_IMAGE)) return
+  for (const label of missing) {
+    addClusterCountImage(map, clusterCountImageId(label))
+  }
+}
+
+/** Redraw the count images GL already has, after a theme change. */
+function refreshClusterCountImages(map: mapboxgl.Map): void {
+  const labels = [...clusterCountImages.keys()]
+  clusterCountImages.clear()
+  for (const label of labels) {
+    const id = clusterCountImageId(label)
+    if (!map.hasImage(id)) continue
+    const canvas = clusterCountImage(label)
+    const data = canvas && canvasImageData(canvas)
+    if (data) map.updateImage(id, data)
+    else map.removeImage(id)
+  }
+}
+
 export async function ensureSpotLayerImages(map: mapboxgl.Map): Promise<void> {
   const clusterSize = clusterPixelSize()
   const pinSize = spotPinPixelSize()
@@ -271,12 +464,14 @@ export async function ensureSpotLayerImages(map: mapboxgl.Map): Promise<void> {
   await Promise.all(
     entries.map(async ([id, svg, width, height]) => {
       const image = await loadSvgImage(svg, width, height)
+      loadedSpotImages.set(id, image)
       if (map.hasImage(id)) {
         map.removeImage(id)
       }
       map.addImage(id, image, { pixelRatio: 2 })
     })
   )
+  refreshClusterCountImages(map)
 }
 
 /** Whether `id` is one of the pin/cluster images this module owns. */
@@ -285,7 +480,8 @@ export function isSpotLayerImageId(id: string): boolean {
 }
 
 export function removeSpotLayerImages(map: mapboxgl.Map): void {
-  for (const id of SPOT_IMAGE_IDS) {
+  const countIds = [...clusterCountImages.keys()].map(clusterCountImageId)
+  for (const id of [...SPOT_IMAGE_IDS, ...countIds]) {
     if (map.hasImage(id)) {
       map.removeImage(id)
     }

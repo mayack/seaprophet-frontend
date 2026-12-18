@@ -412,6 +412,13 @@ const spotsCache = {
     return this.spots.get(id)
   },
 
+  /** Every cached spot that can be placed on the map. */
+  getMappableSpots(): SpotSummary[] {
+    return Array.from(this.spots.values()).filter((spot) =>
+      Boolean(spot.location?.lat && spot.location?.long)
+    )
+  },
+
   getSpotsInBounds(bounds: GeographicBounds): SpotSummary[] {
     return Array.from(this.spots.values()).filter((spot) => {
       if (!spot.location?.lat || !spot.location?.long) return false

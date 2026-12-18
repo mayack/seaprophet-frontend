@@ -40,14 +40,38 @@ export function useMapSpots({
 }: UseMapSpotsOptions): { isLoading: boolean; visibleSpots: SpotSummary[] } {
   const [isLoading, setIsLoading] = useState(true)
   const [visibleSpots, setVisibleSpots] = useState<SpotSummary[]>([])
-  // What the map's spot layer last got, so a recompute that doesn't change the
-  // pins (a GPS poll only moves the carousel distances) skips the Mapbox
-  // re-upload. Cleared whenever the catalog is (re)seeded, since spot data can
-  // change without the id set changing.
+  // What the map's spot layer last got, so a sync that doesn't change the
+  // pins skips the Mapbox re-upload. Cleared whenever the catalog is
+  // (re)seeded, since spot data can change without the id set changing.
   const lastLayerSyncRef = useRef<{
     update: UseMapSpotsOptions['updateSpotLayers']
     ids: string
   } | null>(null)
+
+  /**
+   * The map's pins get the whole catalog (a few hundred spots), not the
+   * viewport's share: Mapbox clusters and culls it on its own, so every pin
+   * is already there as it pans into view. Feeding only the spots in view
+   * meant new pins waited for the move to end, a debounce and a re-cluster
+   * (most of a second), and clusters near the edges rebuilt after each move.
+   */
+  const syncSpotLayers = useCallback((): void => {
+    const spots = spotsCache.getMappableSpots()
+    const ids = spots.map((spot) => spot.id).join(',')
+    const last = lastLayerSyncRef.current
+    if (last && last.update === updateSpotLayers && last.ids === ids) return
+    lastLayerSyncRef.current = { update: updateSpotLayers, ids }
+    updateSpotLayers(spots)
+  }, [updateSpotLayers])
+  const syncSpotLayersRef = useRef(syncSpotLayers)
+  /** What the carousel last got (ids and distances), to skip no-op updates. */
+  const lastVisibleKeyRef = useRef<string | null>(null)
+
+  // Also when the map becomes ready (updateSpotLayers changes with it).
+  useEffect(() => {
+    syncSpotLayersRef.current = syncSpotLayers
+    syncSpotLayers()
+  }, [syncSpotLayers])
 
   const updateSpotsInView = useCallback(() => {
     if (!map) return
@@ -69,14 +93,16 @@ export function useMapSpots({
       userLocation
     )
 
+    // Most moves end with the same spots in view, and a GPS poll often
+    // changes no distance at the 0.1 km it's kept to: a fresh array would
+    // still re-render the carousel, so skip the update when nothing changed.
+    const key = spotsForCarousel
+      .map((spot) => `${spot.id}:${spot.distance ?? ''}`)
+      .join(',')
+    if (key === lastVisibleKeyRef.current) return
+    lastVisibleKeyRef.current = key
     setVisibleSpots(spotsForCarousel)
-
-    const ids = spotsToShow.map((spot) => spot.id).join(',')
-    const last = lastLayerSyncRef.current
-    if (last && last.update === updateSpotLayers && last.ids === ids) return
-    lastLayerSyncRef.current = { update: updateSpotLayers, ids }
-    updateSpotLayers(spotsToShow)
-  }, [map, activeSpotId, userLocation, updateSpotLayers])
+  }, [map, activeSpotId, userLocation])
 
   // Latest-identity ref so the seed and pan/zoom effects below don't tear down
   // and re-run whenever updateSpotsInView's inputs (userLocation on every GPS
@@ -107,6 +133,8 @@ export function useMapSpots({
         spotsCache.addSpot(indexEntryToSummary(entry))
       }
       lastLayerSyncRef.current = null
+      lastVisibleKeyRef.current = null
+      syncSpotLayersRef.current()
       updateSpotsInViewRef.current()
     }
 
@@ -146,8 +174,8 @@ export function useMapSpots({
     }
   }, [map, isLoaded])
 
-  // Viewport sync on pan/zoom — pure client-side filtering of the seeded
-  // catalog, no fetching.
+  // Carousel sync on pan/zoom: pure client-side filtering of the seeded
+  // catalog, no fetching. The map's pins don't depend on the viewport.
   useEffect(() => {
     if (!map) return
 
@@ -179,6 +207,8 @@ export function useMapSpots({
         if (controller.signal.aborted || result.status !== 'loaded') return
         spotsCache.addSpot(result.spot)
         lastLayerSyncRef.current = null
+        lastVisibleKeyRef.current = null
+        syncSpotLayersRef.current()
         updateSpotsInViewRef.current()
       })
       .catch(() => {
