@@ -96,8 +96,11 @@ describe('swell sampler', () => {
     )
   })
 
-  it('keeps particles off land when given a mask', () => {
-    const mask = { isLand: (lon: number) => lon > 0, landFraction: () => 0 }
+  it('keeps particles off inland cells when given a mask', () => {
+    const mask = {
+      isLand: (lon: number) => lon > 0,
+      isInland: (lon: number) => lon > 5,
+    }
     const masked = createSwellField(meta, mask)
     expect(masked.allows!(10, 0)).toBe(false)
     expect(masked.allows!(-10, 0)).toBe(true)

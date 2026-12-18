@@ -5,6 +5,7 @@ import {
   CanvasOverlayLayer,
   type OverlayBlend,
   PARTICLES_LAYER_ID,
+  type WaterMask,
 } from './canvasOverlayLayer'
 import { CrowdGrid } from './crowdGrid'
 import { layerBeforeId } from './mapLayerStack'
@@ -84,9 +85,9 @@ const OFFSCREEN_MARGIN_PX = 40
 // Of the SPAWN_TRIES, how many insist on a below-average crowding cell
 // (see CrowdGrid).
 const SPARSE_SPAWN_TRIES = 6
-// Below this visibility (see setVisibility) a particle is as good as hidden:
-// respawn it somewhere it shows rather than spend it on an invisible spot.
-const MIN_VISIBILITY = 0.05
+// Zoom-out (in zoom levels) gathered before spreadOnZoomOut respawns the
+// share of particles it accounts for.
+const SPREAD_MIN_ZOOM_STEP = 0.05
 // Device-pixel ratio is capped: 3× phones would quadruple fill cost for no
 // visible gain on 1px lines.
 const MAX_DPR = 2
@@ -251,12 +252,6 @@ export interface ParticleField {
   minSpeed: number
   /** False where particles may not be. Omitted: allowed everywhere. */
   allows?: (lon: number, lat: number) => boolean
-  /**
-   * How open a point is to the field, 0..1, varying smoothly across the
-   * edge that `allows` draws (e.g. the coast). The fill uses it to draw
-   * that edge smoothly. Omitted: `allows` as 0 or 1.
-   */
-  coverage?: (lon: number, lat: number) => number
   /** Omitted: wind-style streaks. */
   style?: ParticleStyle
   /** A colour fill under the particles, keyed by value (see fieldFill.ts). */
@@ -265,7 +260,7 @@ export interface ParticleField {
   spec?: FieldSpec
 }
 
-/** What a field is built from, so a worker can build the same one. */
+/** What a field is built from: its kind and grid (the fill reads it). */
 export type FieldSpec =
   | { kind: 'swell'; meta: SwellFieldMeta; masked: boolean }
   | { kind: 'wind'; meta: WindFieldMeta }
@@ -312,7 +307,7 @@ interface Particle {
   xEpoch: number
   dx: number
   dy: number
-  // 0..1, from setVisibility at the particle's position; scales its opacity.
+  // 0 or 1: whether the field allows the particle where it is.
   shown: number
   // 0..1, this particle's own brightness (ParticleStyle.opacityJitter).
   bright: number
@@ -322,12 +317,6 @@ interface Particle {
   tiltCos: number
   tiltSin: number
 }
-
-/**
- * How visible a point is, 0..1, or null where it isn't known (e.g. outside
- * the area the fill last painted).
- */
-export type VisibilityFn = (lon: number, lat: number) => number | null
 
 export class ParticleEngine {
   private map: mapboxgl.Map
@@ -339,7 +328,6 @@ export class ParticleEngine {
   private bucketStyles: string[] = []
   private light = false
   private frame: Uint8Array | null = null
-  private visibility: VisibilityFn | null = null
   // Cross-fade state: while blending, samples lerp prevFrame -> frame so a
   // timeline step reshapes the flow smoothly instead of snapping.
   private prevFrame: Uint8Array | null = null
@@ -354,6 +342,8 @@ export class ParticleEngine {
   // epoch are stale.
   private epoch = 0
   private moving = false
+  // The zoom spreadOnZoomOut last evened the particles out at.
+  private spreadZoom = 0
   // This frame's row of the style's zoom table.
   private look: ZoomLook = zoomLook(STREAK_STYLE.zoom, 8)
   private crowd = new CrowdGrid()
@@ -365,6 +355,7 @@ export class ParticleEngine {
   }
   private moveHandler = (): void => {
     this.epoch++
+    this.spreadOnZoomOut()
   }
   private moveEndHandler = (): void => {
     this.moving = false
@@ -457,15 +448,6 @@ export class ParticleEngine {
     // Reseed: particles placed before the field arrived may sit where it
     // doesn't allow them.
     this.seed()
-  }
-
-  /**
-   * Tie particles to something drawn under them (the swell fill): they only
-   * live where it shows, and fade with it, so none drift past the coloured
-   * water into its fade or onto the coast. Null: everywhere `allows`.
-   */
-  setVisibility(fn: VisibilityFn | null): void {
-    this.visibility = fn
   }
 
   setFrame(frame: Uint8Array, transitionMs = 0): void {
@@ -638,6 +620,26 @@ export class ParticleEngine {
   private seed(): void {
     const n = this.particleTarget()
     this.particles = Array.from({ length: n }, () => this.newParticle())
+    this.spreadZoom = this.map.getZoom()
+  }
+
+  /**
+   * Particles live at map positions, so zooming out squeezes them all into
+   * the area the old view covered: a crowded patch that only thins as they
+   * die. Instead, as the zoom drops, respawn each with the chance that
+   * keeps the density even (a zoom level out is four times the area, so a
+   * quarter stay), spread over the new view, fading in.
+   */
+  private spreadOnZoomOut(): void {
+    const zoom = this.map.getZoom()
+    const out = this.spreadZoom - zoom
+    if (out < 0) this.spreadZoom = zoom
+    if (out < SPREAD_MIN_ZOOM_STEP) return
+    this.spreadZoom = zoom
+    const keep = Math.pow(4, -out)
+    for (const p of this.particles) {
+      if (Math.random() > keep) this.respawn(p)
+    }
   }
 
   /** 0..1 progress of the current cross-fade (1 = fully on new frame). */
@@ -651,20 +653,18 @@ export class ParticleEngine {
     return t
   }
 
-  /** 0..1 per setVisibility; null where it's unset or doesn't know. */
-  private visibleAt(lon: number, lat: number): number | null {
-    return this.visibility?.(lon, lat) ?? null
+  /**
+   * Show the particles only where `mask` is white (the swell fill's water,
+   * which follows the map's own coastline where the field's coarse `allows`
+   * can't). Null: everywhere.
+   */
+  setMask(mask: WaterMask | null): void {
+    this.layer.mask = mask
+    this.map.triggerRepaint()
   }
 
-  /**
-   * Whether a particle may be at a point, and how visible it is there. Where
-   * setVisibility knows the answer it decides alone: the fill follows the
-   * map's own coastline, which the field's coarse `allows` mask can't, and
-   * would wrongly keep particles off a strip of real sea.
-   */
+  /** 1 where the field allows a particle (`allows`), else 0. */
   private placeAt(lon: number, lat: number): number {
-    const shown = this.visibleAt(lon, lat)
-    if (shown !== null) return shown < MIN_VISIBILITY ? 0 : shown
     const allows = this.field?.allows
     return !allows || allows(lon, lat) ? 1 : 0
   }
@@ -826,8 +826,8 @@ export class ParticleEngine {
   }
 
   /**
-   * 0..1 opacity: fade in after spawn, out before death, and with whatever
-   * it's drawn over (setVisibility).
+   * 0..1 opacity: fade in after spawn, out before death, and out where the
+   * field doesn't allow it.
    */
   private lifeFade(p: Particle): number {
     return (

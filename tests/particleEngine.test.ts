@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { latFromMercatorY, mercatorY } from '@/components/maps/fillGrid'
+import { latFromMercatorY, mercatorY } from '@/components/maps/fieldTexture'
 import type {
   ParticleEngine as Engine,
   ParticleField,
@@ -160,7 +160,6 @@ function sea(
     ...swellStyle,
     spec: undefined,
     allows,
-    coverage: undefined,
     sample: () => ({ u: speed, v: 0, value: height }),
   }
 }

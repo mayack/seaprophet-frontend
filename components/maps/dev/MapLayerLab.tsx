@@ -259,10 +259,10 @@ function LabPanel({
       const created = new ParticleEngine(map)
       created.setLight(!dark)
       engine.current = created
-      if (field.fill) {
-        const f = new FieldFill(map, field, field.fill)
+      if (field.fill && field.spec) {
+        const f = new FieldFill(map, field.spec, field.fill)
         f.setDark(dark)
-        created.setVisibility((lon, lat) => f.opacityAt(lon, lat))
+        created.setMask(f.waterMask)
         fill.current = f
       }
       setReady(true)

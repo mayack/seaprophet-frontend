@@ -10,17 +10,14 @@
 
 const MASK_URL = '/land-mask-v1.bin'
 const HEADER_BYTES = 22
-// Offset, in cells, of the samples landFraction averages.
-const SPREAD = 0.75
 
 export interface LandMask {
   isLand: (lon: number, lat: number) => boolean
   /**
-   * How much land is around a point, 0..1, blended over the nearby cells.
-   * Its 0.5 contour curves smoothly between cell centres, so an edge drawn
-   * from it follows the coast instead of the grid's staircase.
+   * Land, and so is every cell around it: more than a cell (~5 km) from
+   * the coast. The cells along the coast are part land, part sea.
    */
-  landFraction: (lon: number, lat: number) => number
+  isInland: (lon: number, lat: number) => boolean
 }
 
 let loading: Promise<LandMask | null> | null = null
@@ -69,35 +66,24 @@ function decode(buffer: ArrayBuffer): LandMask | null {
   const colOf = (lon: number): number =>
     ((((lon - lon0) % 360) + 360) % 360) / step
 
-  /** Bilinear blend of the cells around grid point (x, y), in cell units. */
-  const bilinear = (x: number, y: number): number => {
-    const c = Math.floor(x)
-    const r = Math.floor(y)
-    const fx = x - c
-    const fy = y - r
-    const top = cell(c, r) * (1 - fx) + cell(c + 1, r) * fx
-    const bottom = cell(c, r + 1) * (1 - fx) + cell(c + 1, r + 1) * fx
-    return top * (1 - fy) + bottom * fy
-  }
+  const at = (lon: number, lat: number): [number, number] => [
+    Math.floor(colOf(lon)),
+    Math.floor((lat0 - lat) / step),
+  ]
 
   return {
     isLand(lon, lat) {
-      return cell(Math.floor(colOf(lon)), Math.floor((lat0 - lat) / step)) === 1
+      const [c, r] = at(lon, lat)
+      return cell(c, r) === 1
     },
-    landFraction(lon, lat) {
-      // Grid coordinates relative to cell centres.
-      const x = colOf(lon) - 0.5
-      const y = (lat0 - lat) / step - 0.5
-      // Bilinear alone rounds each step's corners but keeps the staircase.
-      // Averaging it over a 3×3 spread of SPREAD cells smooths the edge into
-      // curves, at the cost of thinning features a cell or two across.
-      let sum = 0
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          sum += bilinear(x + dx * SPREAD, y + dy * SPREAD)
+    isInland(lon, lat) {
+      const [c, r] = at(lon, lat)
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          if (cell(c + dc, r + dr) === 0) return false
         }
       }
-      return sum / 9
+      return true
     },
   }
 }

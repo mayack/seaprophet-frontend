@@ -50,12 +50,11 @@ export async function fetchSwellFrame(
 }
 
 // The water is coloured by total wave height, swell and wind sea combined
-// (polvo's field; see fieldFill.ts), as Windy's waves
+// (polvo's field; drawn by fieldFill.ts), as Windy's waves
 // layer does: teal for small seas, through azure and blue by 2 m,
 // violet and magenta for big seas, pink past 6 m. The same on the light
 // and dark map.
 export const SWELL_FILL: FieldFillStyle = {
-  opacity: 1,
   // Our own place names, so the basemap's sea and ocean names go (the fill
   // says what the sea is doing; "Alboran Sea" over it said nothing), as on
   // the wind layer. The land isn't coloured here, so they keep the map's
@@ -208,8 +207,9 @@ export function createSwellField(
     colorStops: SWELL_COLOR_STOPS,
     spec: { kind: 'swell', meta, masked: mask !== null },
     minSpeed: 0.1,
-    allows: mask ? (lon, lat) => !mask.isLand(lon, lat) : undefined,
-    coverage: mask ? (lon, lat) => 1 - mask.landFraction(lon, lat) : undefined,
+    // The mask's cells are ~5 km, so the coastal ones are let in: the
+    // fill's water mask hides the crests there that are over land.
+    allows: mask ? (lon, lat) => !mask.isInland(lon, lat) : undefined,
     sample(frame, lon, lat) {
       let x = (((lon - meta.lon0) % 360) + 360) % 360
       let y = (meta.lat0 - lat) / meta.step

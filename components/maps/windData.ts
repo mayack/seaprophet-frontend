@@ -53,8 +53,6 @@ export async function fetchWindFrame(
 // 30 kt, then crimson, magenta and violet for gales. Painted over land and
 // sea alike (see fieldFill.ts), under the labels.
 export const WIND_FILL: FieldFillStyle = {
-  // Opaque, so no basemap shows through to tint it.
-  opacity: 1,
   clipToWater: false,
   // Over the roads, with only a fine dark coastline traced on top.
   slot: 'middle',

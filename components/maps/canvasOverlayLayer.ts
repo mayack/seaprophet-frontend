@@ -15,10 +15,17 @@ void main() {
 const FRAGMENT_SHADER = `
 precision mediump float;
 uniform sampler2D u_texture;
+uniform sampler2D u_mask;
+uniform float u_masked;
 uniform float u_gain;
 varying vec2 v_uv;
 void main() {
-  gl_FragColor = texture2D(u_texture, v_uv) * u_gain;
+  vec4 colour = texture2D(u_texture, v_uv) * u_gain;
+  if (u_masked > 0.5) {
+    // The mask is drawn GL-side up: row 0 at the bottom.
+    colour *= texture2D(u_mask, vec2(v_uv.x, 1.0 - v_uv.y)).r;
+  }
+  gl_FragColor = colour;
 }`
 
 /**
@@ -30,6 +37,14 @@ export interface OverlayBlend {
   strength: number
   /** Then lifts it toward white, as Photoshop's screen: + this × (1 − colour). */
   whiten: number
+}
+
+/**
+ * A screen-sized texture, white where marks may show (the swell fill's
+ * water, fieldFill.ts), redrawn by its owner each frame before the map.
+ */
+export interface WaterMask {
+  maskTexture(): WebGLTexture | null
 }
 
 function compile(
@@ -68,6 +83,8 @@ export class CanvasOverlayLayer implements mapboxgl.CustomLayerInterface {
    * shade of the fill under it rather than white paint (OverlayBlend).
    */
   overlay: OverlayBlend | null = null
+  /** Cut the canvas to this, if set: marks show only where it's white. */
+  mask: WaterMask | null = null
 
   private canvas: HTMLCanvasElement
   private program: WebGLProgram | null = null
@@ -75,6 +92,8 @@ export class CanvasOverlayLayer implements mapboxgl.CustomLayerInterface {
   private texture: WebGLTexture | null = null
   private posLocation = -1
   private gainLocation: WebGLUniformLocation | null = null
+  private maskLocation: WebGLUniformLocation | null = null
+  private maskedLocation: WebGLUniformLocation | null = null
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
@@ -89,6 +108,8 @@ export class CanvasOverlayLayer implements mapboxgl.CustomLayerInterface {
     this.program = program
     this.posLocation = gl.getAttribLocation(program, 'a_pos')
     this.gainLocation = gl.getUniformLocation(program, 'u_gain')
+    this.maskLocation = gl.getUniformLocation(program, 'u_mask')
+    this.maskedLocation = gl.getUniformLocation(program, 'u_masked')
 
     this.buffer = gl.createBuffer()
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer)
@@ -124,6 +145,15 @@ export class CanvasOverlayLayer implements mapboxgl.CustomLayerInterface {
       this.canvas
     )
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+    gl.uniform1i(gl.getUniformLocation(this.program, 'u_texture'), 0)
+    const mask = this.mask?.maskTexture() ?? null
+    // Cut to a mask that isn't drawn yet: nothing shows.
+    if (this.mask && !mask) return
+    gl.activeTexture(gl.TEXTURE1)
+    gl.bindTexture(gl.TEXTURE_2D, mask)
+    gl.uniform1i(this.maskLocation, 1)
+    gl.uniform1f(this.maskedLocation, mask ? 1 : 0)
+    gl.activeTexture(gl.TEXTURE0)
 
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer)
     gl.enableVertexAttribArray(this.posLocation)

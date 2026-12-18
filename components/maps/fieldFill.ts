@@ -1,56 +1,40 @@
+import earcut from 'earcut'
 import type mapboxgl from 'mapbox-gl'
-import type { ParticleField } from './particleEngine'
-import { seaPolygons, type TileFeature } from './waterBodies'
 import { BASEMAP_LABEL_LAYERS, copyLabelLayer } from './basemapLabels'
+import type { WaterMask } from './canvasOverlayLayer'
+import { CONFIG } from '@/constants/config'
 import {
-  blendValues,
-  buildLut,
-  colourValues,
-  crossFadeOpacities,
-  latFromMercatorY,
+  RAMP_SIZE,
+  fieldTexture,
   mercatorY,
-  type Extent,
+  rampPixels,
+  type FieldSpec,
   type FillStop,
-  type FillValues,
-} from './fillGrid'
-import { FillSampler } from './fillSampler'
+} from './fieldTexture'
 
 export type { FillStop }
 
 /**
- * A colour fill under a layer's particles, painted inside the map (below
- * the labels) rather than on the particle canvas: swell height colours the
- * water, the way Windy's waves layer does, and the crests drift over it.
+ * A layer's colour fill (swell height, wind speed), drawn on the GPU inside
+ * the map, the way Windy draws its layers.
  *
- * Each render samples the field over the visible area (plus a margin) into a
- * small image, already in Web Mercator so it lines up with the map. Where
- * the sea is comes from Mapbox Streets' water shapes (the data the basemap
- * draws its water from, loaded into a hidden layer of ours and read with
- * querySourceFeatures), so the fill meets the coastline the map draws at
- * every zoom, the way Windy's does: the water shapes are drawn as a mask
- * the colour is cut to (the usual way to keep a weather layer on the sea).
- * Lakes and reservoirs are left out (see waterBodies); rivers and
- * estuaries joined to the sea stay. The
- * coarse land mask stands in where the water tiles aren't loaded (the
- * margin outside the view, the moment before they arrive). Colour is worked
- * out on a coarse grid (about as fine as the 0.25° data), in a worker
- * (fillGrid.ts, fillSampler.ts); the mask is drawn at about screen
- * resolution, anti-aliased, so the coastline stays crisp.
- * Mapbox carries the image through pans and zooms; it's re-rendered when the
- * camera settles, and again once the map's tiles for the new view arrive.
- *
- * Two canvas-backed layers take turns: the new picture goes into the hidden
- * one, then the two cross-fade with the cover held constant
- * (crossFadeOpacities), so neither a new frame nor a re-render flashes.
+ * The frame is uploaded once as a texture (fieldTexture.ts) and coloured per
+ * pixel by a shader through a ramp texture. What it's drawn on is geometry
+ * in map coordinates: for wind, the whole world; for swell, the sea alone
+ * (OpenStreetMap's coastline: estuaries and harbours, no lakes or rivers;
+ * CONFIG.mapbox.seaTiles), read from the loaded vector tiles and
+ * triangulated. So the land is the basemap's own in either theme, and a pan
+ * or zoom only redraws: nothing is painted per view, so nothing goes grey.
+ * Where the detailed sea tiles haven't loaded yet (a zoom-out into tiles
+ * never seen), the same shapes at zoom 0–2 stand in for a moment, as Mapbox
+ * shows a parent tile while its children load.
  */
 
 export interface FieldFillStyle {
   colorStops: FillStop[]
-  /** Layer opacity, 0..1. */
-  opacity: number
   /**
-   * Cut the colour to the sea (swell). False paints land and sea alike, the
-   * way Windy's wind layer does, and skips the coastline work. Default true.
+   * Colour only the water (swell). False paints land and sea alike, the way
+   * Windy's wind layer does. Default true.
    */
   clipToWater?: boolean
   /**
@@ -59,20 +43,17 @@ export interface FieldFillStyle {
    */
   slot?: 'bottom' | 'middle'
   /**
-   * Trace the coast (and lakes) over the fill in this colour, as Windy
-   * does: a fill that covers land and sea alike would otherwise hide where
-   * one meets the other.
+   * Trace the coast over the fill in this colour, as Windy does: a fill
+   * over land and sea alike would otherwise hide where one meets the other.
    */
   coastline?: { color: string; width: number }
   /**
-   * Draw the place names ourselves while the fill shows, in these colours,
-   * with the basemap's own hidden. Mapbox Standard picks the halo from
-   * the text colour (a white or mid-grey outline in daylight), which looked
-   * embossed over a colour fill; Windy uses white names with a faint dark
-   * shadow. Hiding the basemap's place labels hides its sea and ocean
-   * names too, which say nothing over a sea that's coloured by the
-   * forecast. `dark`, if given, replaces the colours on the dark map (see
-   * setDark). Omitted: the basemap's labels as they are.
+   * Draw the place names ourselves while the fill shows, in these colours:
+   * countries and towns only, with the basemap's own place labels hidden,
+   * which hides its sea and ocean names too (they say nothing over a sea
+   * coloured by the forecast). Mapbox Standard's own halo looked embossed
+   * over a colour fill. `dark`, if given, replaces the colours on the dark
+   * map (setDark). Omitted: the basemap's labels as they are.
    */
   placeLabels?: LabelColors & { dark?: LabelColors }
 }
@@ -83,209 +64,580 @@ interface LabelColors {
   haloBlur: number
 }
 
-const LAYER_IDS = ['field-fill-0', 'field-fill-1'] as const
-// Our own copy of Mapbox Streets' water shapes, read for the coastline. The
-// basemap's sources sit inside Standard's import, out of reach of
-// querySourceFeatures, so we load the same tileset ourselves. Its layer draws
-// nothing (opacity 0) but must stay visible, or Mapbox never loads its tiles.
+const GPU_LAYER = 'field-fill'
+// Mapbox Streets, for the coastline traced over the wind fill and the place
+// names we copy (the basemap's own sources sit inside Standard's import).
 const WATER_SOURCE = 'field-fill-water'
-const WATER_LAYER = 'field-fill-water'
 const WATER_SOURCE_LAYER = 'water'
-// The coastline traced over the fill (FieldFillStyle.coastline).
+// The sea alone (CONFIG.mapbox.seaTiles), which the swell fill is drawn on,
+// and the same at zoom 0–2: a handful of tiles that stay loaded, standing in
+// wherever the detailed ones haven't loaded yet (a zoom-out into tiles never
+// seen), as Mapbox shows a parent tile while its children load.
+const SEA_SOURCE = 'field-fill-sea'
+const SEA_LOADER = 'field-fill-sea'
+const SEA_COARSE_SOURCE = 'field-fill-sea-coarse'
+const SEA_COARSE_LOADER = 'field-fill-sea-coarse'
+const SEA_SOURCE_LAYER = 'sea'
+// The tileset's deepest zoom; Mapbox scales it up past that.
+const SEA_MAX_ZOOM = 10
+const SEA_COARSE_MAX_ZOOM = 2
 const COAST_LAYER = 'field-fill-coast'
-// Our own place names (FieldFillStyle.placeLabels), over the fill.
 const LABEL_LAYERS = [
   'field-fill-label-country',
   'field-fill-label-major',
   'field-fill-label-minor',
 ] as const
 const LABEL_SLOT = 'top'
-// Mapbox Standard's slot above land and water but below roads and labels,
-// unless the style asks for another (FieldFillStyle.slot).
-const FILL_SLOT = 'bottom'
-// The image Mapbox shows: about one pixel per CSS px, for a crisp coast.
-// Only the coastline is drawn at this size; colour is scaled up from the
-// coarse grid.
-const FINE_MAX_PIXELS = 3_000_000
-const FINE_MAX_SIDE = 4096
-// Extra area rendered around the view, as a fraction of its size per side,
-// so a short pan doesn't reveal the image's edge before the re-render.
-const MARGIN = 0.25
-// Below this zoom the view spans most of the world: render all of it.
-const WORLD_ZOOM = 2.5
-const MAX_MERCATOR_LAT = 85.0511
-const SETTLE_FADE_MS = 250
-// Give up waiting for Mapbox to load an image after this long and swap anyway.
-const LOAD_TIMEOUT_MS = 1500
-// Shorter changes cross-fade; longer ones morph the colours (see morph).
-const MORPH_MIN_MS = 200
-const MORPH_STEP_FRAMES = 2
-// Longest wait for the map to draw a new fill picture before fading it in.
-const RENDER_TIMEOUT_MS = 300
-/** A pixel rectangle; x1 and y1 are exclusive. */
-interface PixelBox {
-  x0: number
-  x1: number
-  y0: number
-  y1: number
-}
+// Smaller towns only from this zoom: zoomed out, countries and cities say
+// where you are; a scatter of villages over the colour just adds noise.
+const MINOR_LABEL_MIN_ZOOM = 7
+const REBUILD_DEBOUNCE_MS = 60
+// u_box that clips nothing.
+const NO_BOX: Box = [2, 2, 2, 2]
 
-/** A 0/1 mask as an image: white where 1, clear where 0. */
-function maskImage(mask: Uint8Array, w: number, h: number): ImageData {
-  const image = new ImageData(w, h)
-  const data = image.data
-  for (let k = 0; k < mask.length; k++) {
-    if (!mask[k]) continue
-    data[k * 4] = 255
-    data[k * 4 + 1] = 255
-    data[k * 4 + 2] = 255
-    data[k * 4 + 3] = 255
+/** Mercator x0, y0, x1, y1. */
+type Box = [number, number, number, number]
+
+const VERTEX = `
+attribute vec2 a_pos;
+uniform mat4 u_matrix;
+uniform vec2 u_origin;
+varying vec2 v_merc;
+void main() {
+  v_merc = a_pos + u_origin;
+  gl_Position = u_matrix * vec4(a_pos, 0.0, 1.0);
+}`
+
+const FRAGMENT = `
+precision highp float;
+uniform sampler2D u_from;
+uniform sampler2D u_to;
+uniform sampler2D u_ramp;
+uniform float u_mix;
+// 1: draw the water mask (white where the fill shows) instead of colour.
+uniform float u_maskOnly;
+// lon0, lat0, step
+uniform vec3 u_grid;
+// grid width, height
+uniform vec2 u_size;
+// Pixels inside are skipped: the coarse shapes leave the area the detailed
+// ones cover to them.
+uniform vec4 u_box;
+varying vec2 v_merc;
+const float PI = 3.141592653589793;
+void main() {
+  if (all(greaterThan(v_merc, u_box.xy)) && all(lessThan(v_merc, u_box.zw))) {
+    discard;
   }
-  return image
-}
+  float lon = v_merc.x * 360.0 - 180.0;
+  // Inverse Web Mercator (GLSL ES 1.0 has no sinh).
+  float lat = degrees(2.0 * atan(exp(PI * (1.0 - 2.0 * v_merc.y))) - 0.5 * PI);
+  vec2 uv = vec2(
+    ((lon - u_grid.x) / u_grid.z + 0.5) / u_size.x,
+    ((u_grid.y - lat) / u_grid.z + 0.5) / u_size.y
+  );
+  if (u_maskOnly > 0.5) {
+    gl_FragColor = vec4(1.0);
+    return;
+  }
+  float t = mix(texture2D(u_from, uv).r, texture2D(u_to, uv).r, u_mix);
+  // Texel centres: 0 → first texel, 1 → last.
+  float x = (t * ${RAMP_SIZE - 1}.0 + 0.5) / ${RAMP_SIZE}.0;
+  gl_FragColor = vec4(texture2D(u_ramp, vec2(x, 0.5)).rgb, 1.0);
+}`
+
+const mercX = (lon: number): number => (lon + 180) / 360
+const mercY = (lat: number): number =>
+  mercatorY(Math.max(-85.0511, Math.min(85.0511, lat)))
 
 /**
- * Fill water polygons over `ext` into a w × h context, in white,
- * anti-aliased along the coast.
+ * The sea tiles' {z}/{x}/{y} URL: CONFIG.mapbox.seaTiles as given, or for a
+ * mapbox:// tileset, its tile URL.
  */
-function traceWater(
-  ctx: CanvasRenderingContext2D,
-  polygons: GeoJSON.Position[][][],
-  ext: Extent,
-  w: number,
-  h: number
-): void {
-  ctx.fillStyle = '#fff'
-  const span = ext.east - ext.west
-  const ySpan = ext.ySouth - ext.yNorth
-  const mid = ext.west + span / 2
-  const drawPolygon = (rings: GeoJSON.Position[][]): void => {
-    if (!rings.length || !rings[0].length) return
-    // Shift the whole polygon by whole turns to sit nearest the extent, so
-    // shapes across the antimeridian land on the right side.
-    const shift = Math.round((mid - rings[0][0][0]) / 360) * 360
-    ctx.beginPath()
-    for (const ring of rings) {
-      ring.forEach(([lon, lat], k) => {
-        const x = ((lon + shift - ext.west) / span) * w
-        const y = ((mercatorY(lat) - ext.yNorth) / ySpan) * h
-        if (k === 0) ctx.moveTo(x, y)
-        else ctx.lineTo(x, y)
-      })
-      ctx.closePath()
+function seaTileUrl(): string {
+  const tiles = CONFIG.mapbox.seaTiles
+  return tiles.startsWith('mapbox://')
+    ? `mapbox://tiles/${tiles.slice('mapbox://'.length)}/{z}/{x}/{y}.vector.pbf`
+    : tiles
+}
+
+/** 4×4 column-major multiply, in float64. */
+function multiply(a: ArrayLike<number>, b: ArrayLike<number>): Float32Array {
+  const out = new Float32Array(16)
+  for (let c = 0; c < 4; c++) {
+    for (let r = 0; r < 4; r++) {
+      let s = 0
+      for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]
+      out[c * 4 + r] = s
     }
-    // Even-odd per polygon, so islands (holes) stay land.
-    ctx.fill('evenodd')
   }
-  polygons.forEach(drawPolygon)
+  return out
 }
 
-/** Where the last painted image shows sea, so particles can follow it. */
-interface PaintedAlpha {
-  ext: Extent
-  w: number
-  h: number
-  alpha: Uint8Array
+function compile(
+  gl: WebGL2RenderingContext,
+  type: number,
+  source: string
+): WebGLShader {
+  const shader = gl.createShader(type)
+  if (!shader) throw new Error('shader unavailable')
+  gl.shaderSource(shader, source)
+  gl.compileShader(shader)
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    throw new Error(gl.getShaderInfoLog(shader) ?? 'shader compile failed')
+  }
+  return shader
 }
 
-export class FieldFill {
-  private map: mapboxgl.Map
-  private field: ParticleField
-  private style: FieldFillStyle
-  private sampler: FillSampler
-  private lut: Float32Array
-  // What's on screen: the values painted, where, and the frame they are
-  // (null part-way through a morph between two).
-  private shown: {
-    ext: Extent
-    zoom: number
-    grid: FillValues
-    frame: Uint8Array | null
-  } | null = null
-  private canvas = document.createElement('canvas')
-  private frame: Uint8Array | null = null
-  private painted: PaintedAlpha | null = null
-  // Which layer is showing, and each layer's current blob URL.
+interface Geometry {
+  vertices: Float32Array
+  indices: Uint32Array
+  // Vertices are relative to this (Mercator), for float32 precision.
+  origin: [number, number]
+  // Indices [0, coarseCount) are the coarse stand-ins.
+  coarseCount: number
+  // Where the detailed shapes are.
+  box: Box
+}
+
+/** The sea shapes of every loaded tile, triangulated around `origin`. */
+function waterGeometry(map: mapboxgl.Map): Geometry {
+  const query = (source: string): mapboxgl.GeoJSONFeature[] =>
+    map.getSource(source)
+      ? map.querySourceFeatures(source, { sourceLayer: SEA_SOURCE_LAYER })
+      : []
+  const c = map.getCenter()
+  const origin: [number, number] = [mercX(c.lng), mercY(c.lat)]
+  const vertices: number[] = []
+  const indices: number[] = []
+  const addPolygon = (rings: GeoJSON.Position[][]): void => {
+    const flat: number[] = []
+    const holes: number[] = []
+    rings.forEach((ring, r) => {
+      if (r > 0) holes.push(flat.length / 2)
+      for (const [lon, lat] of ring) {
+        flat.push(mercX(lon) - origin[0], mercY(lat) - origin[1])
+      }
+    })
+    const base = vertices.length / 2
+    for (const i of earcut(flat, holes, 2)) indices.push(base + i)
+    for (const v of flat) vertices.push(v)
+  }
+  // Shapes overlap at tile edges (each tile's copy has a buffer); drawn
+  // opaque in one colour, the overlap doesn't show.
+  const addAll = (features: mapboxgl.GeoJSONFeature[]): void => {
+    for (const f of features) {
+      const g = f.geometry
+      if (g.type === 'Polygon') addPolygon(g.coordinates)
+      else if (g.type === 'MultiPolygon') g.coordinates.forEach(addPolygon)
+    }
+  }
+  addAll(query(SEA_COARSE_SOURCE))
+  const coarseCount = indices.length
+  const detailFrom = vertices.length
+  addAll(query(SEA_SOURCE))
+  let box = NO_BOX
+  if (vertices.length > detailFrom) {
+    box = [Infinity, Infinity, -Infinity, -Infinity]
+    for (let i = detailFrom; i < vertices.length; i += 2) {
+      const x = vertices[i] + origin[0]
+      const y = vertices[i + 1] + origin[1]
+      box = [
+        Math.min(box[0], x),
+        Math.min(box[1], y),
+        Math.max(box[2], x),
+        Math.max(box[3], y),
+      ]
+    }
+  }
+  return {
+    vertices: new Float32Array(vertices),
+    indices: new Uint32Array(indices),
+    origin,
+    coarseCount,
+    box,
+  }
+}
+
+/** The whole world, as two triangles. */
+const WORLD: Geometry = {
+  vertices: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]),
+  indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+  origin: [0, 0],
+  coarseCount: 0,
+  box: NO_BOX,
+}
+
+/** The custom layer itself: GL resources and drawing. */
+class GpuFill implements mapboxgl.CustomLayerInterface {
+  readonly id = GPU_LAYER
+  readonly type = 'custom' as const
+  readonly renderingMode = '2d' as const
+  readonly slot: string
+
+  private map: mapboxgl.Map | null = null
+  private program: WebGLProgram | null = null
+  private vao: WebGLVertexArrayObject | null = null
+  private vertexBuffer: WebGLBuffer | null = null
+  private indexBuffer: WebGLBuffer | null = null
+  private textures: WebGLTexture[] = []
+  private ramp: WebGLTexture | null = null
+  // The water mask (WaterMask), and the framebuffer drawing it.
+  private mask: WebGLTexture | null = null
+  private maskFbo: WebGLFramebuffer | null = null
+  private maskSize: [number, number] = [0, 0]
+  private mixValue = 0
+  private loc: Record<string, WebGLUniformLocation | null> = {}
+  private geometry: Geometry | null
+  private drawn: Geometry | null = null
+  private rebuildTimer: ReturnType<typeof setTimeout> | null = null
+  // The two frames as texture data; front is shown, the other fades in.
+  private data: (Uint8Array | null)[] = [null, null]
+  private uploaded = [false, false]
   private front = 0
-  // What each layer shows: a copy of `canvas`, kept still while it's seen.
-  private slotCanvases = [
-    document.createElement('canvas'),
-    document.createElement('canvas'),
-  ]
-  private added = [false, false]
-  // Slots in the order their layers were added: later ones draw on top.
-  private stack: number[] = []
-  // The cross-fade in progress; finish() jumps it to its end.
-  private fade: { raf: number; finish: () => void } | null = null
-  // Renders run one at a time; a request during one runs once it finishes.
-  private busy = false
-  private dirty = false
-  private nextFadeMs = 0
-  private destroyed = false
-  // Full-size water mask, and a coarse-grid canvas for scaling.
-  private maskCanvas = document.createElement('canvas')
-  private scratchCanvas = document.createElement('canvas')
-  // Water tiles arrived since the last render, so the coast it drew may be
-  // missing pieces; re-render once the map goes idle.
-  private waterTilesChanged = false
-  // Which map theme is showing, for placeLabels' colours.
-  private dark = false
-  // Whether the basemap showed its own place labels before we hid them.
-  private savedLabels: { importId: string; value: unknown } | null = null
-  private moveEndHandler = (): void => this.request(SETTLE_FADE_MS)
-  private styleLoadHandler = (): void => {
-    // A style swap (theme change) drops our sources and layers, and brings
-    // its own label colours.
-    this.cancelFade()
-    this.shown = null
-    this.added = [false, false]
-    this.stack = []
-    this.front = 0
-    this.savedLabels = null
-    this.hideBasemapLabels()
-    this.request(0)
-  }
-  private sourceDataHandler = (e: mapboxgl.MapSourceDataEvent): void => {
-    if (e.sourceId === WATER_SOURCE && e.tile) {
-      this.waterTilesChanged = true
-    }
-  }
-  private idleHandler = (): void => {
-    if (!this.waterTilesChanged) return
-    this.waterTilesChanged = false
-    this.request(SETTLE_FADE_MS)
+  private fadeStart = 0
+  private fadeMs = 0
+
+  constructor(
+    private spec: FieldSpec,
+    private stops: FillStop[],
+    private clipToWater: boolean,
+    slot: string
+  ) {
+    this.slot = slot
+    this.geometry = clipToWater ? null : WORLD
   }
 
-  constructor(map: mapboxgl.Map, field: ParticleField, style: FieldFillStyle) {
+  /** Show texture data, cross-fading over `fadeMs` from what shows now. */
+  show(texture: Uint8Array, fadeMs: number): void {
+    // A frame mid-fade: jump that fade to its end and fade on from there.
+    if (this.fadeStart) {
+      this.front = 1 - this.front
+      this.fadeStart = 0
+    }
+    const back = 1 - this.front
+    this.data[back] = texture
+    this.uploaded[back] = false
+    if (fadeMs > 0 && this.data[this.front]) {
+      this.fadeStart = performance.now()
+      this.fadeMs = fadeMs
+    } else {
+      this.front = back
+    }
+    this.map?.triggerRepaint()
+  }
+
+  onAdd(map: mapboxgl.Map, gl: WebGL2RenderingContext): void {
     this.map = map
-    this.field = field
-    this.style = style
-    this.sampler = new FillSampler(field)
-    this.lut = buildLut(style.colorStops)
-    map.on('moveend', this.moveEndHandler)
-    map.on('style.load', this.styleLoadHandler)
-    map.on('sourcedata', this.sourceDataHandler)
-    map.on('idle', this.idleHandler)
-    this.hideBasemapLabels()
+    const program = gl.createProgram()
+    if (!program) throw new Error('program unavailable')
+    gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, VERTEX))
+    gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, FRAGMENT))
+    gl.linkProgram(program)
+    this.program = program
+    for (const name of [
+      'u_matrix',
+      'u_origin',
+      'u_from',
+      'u_to',
+      'u_ramp',
+      'u_mix',
+      'u_maskOnly',
+      'u_grid',
+      'u_size',
+      'u_box',
+    ]) {
+      this.loc[name] = gl.getUniformLocation(program, name)
+    }
+    this.vertexBuffer = gl.createBuffer()
+    this.indexBuffer = gl.createBuffer()
+    this.vao = gl.createVertexArray()
+    gl.bindVertexArray(this.vao)
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer)
+    const pos = gl.getAttribLocation(program, 'a_pos')
+    gl.enableVertexAttribArray(pos)
+    gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0)
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.indexBuffer)
+    gl.bindVertexArray(null)
+
+    const texture = (wrapS: number): WebGLTexture => {
+      const t = gl.createTexture()
+      if (!t) throw new Error('texture unavailable')
+      gl.bindTexture(gl.TEXTURE_2D, t)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrapS)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+      return t
+    }
+    // Longitude wraps; latitude doesn't.
+    this.textures = [texture(gl.REPEAT), texture(gl.REPEAT)]
+    this.uploaded = [false, false]
+    this.ramp = texture(gl.CLAMP_TO_EDGE)
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA,
+      RAMP_SIZE,
+      1,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      rampPixels(this.stops)
+    )
+    // New buffers: upload the geometry again.
+    this.drawn = null
+    if (this.clipToWater) {
+      map.on('sourcedata', this.onSourceData)
+      map.on('moveend', this.scheduleRebuild)
+      this.scheduleRebuild()
+    }
+  }
+
+  onRemove(map: mapboxgl.Map, gl: WebGL2RenderingContext): void {
+    map.off('sourcedata', this.onSourceData)
+    map.off('moveend', this.scheduleRebuild)
+    if (this.rebuildTimer) clearTimeout(this.rebuildTimer)
+    if (this.program) gl.deleteProgram(this.program)
+    if (this.vao) gl.deleteVertexArray(this.vao)
+    for (const b of [this.vertexBuffer, this.indexBuffer]) {
+      if (b) gl.deleteBuffer(b)
+    }
+    for (const t of [...this.textures, this.ramp, this.mask]) {
+      if (t) gl.deleteTexture(t)
+    }
+    if (this.maskFbo) gl.deleteFramebuffer(this.maskFbo)
+    this.textures = []
+    this.mask = null
+    this.maskFbo = null
+    this.maskSize = [0, 0]
+    this.map = null
+  }
+
+  private onSourceData = (e: mapboxgl.MapSourceDataEvent): void => {
+    const sea = e.sourceId === SEA_SOURCE || e.sourceId === SEA_COARSE_SOURCE
+    if (sea && e.tile) {
+      this.scheduleRebuild()
+    }
+  }
+
+  private scheduleRebuild = (): void => {
+    if (this.rebuildTimer) clearTimeout(this.rebuildTimer)
+    this.rebuildTimer = setTimeout(() => {
+      if (!this.map) return
+      this.geometry = waterGeometry(this.map)
+      this.map.triggerRepaint()
+    }, REBUILD_DEBOUNCE_MS)
+  }
+
+  /** The water mask the particles are cut to, drawn each frame. */
+  maskTexture(): WebGLTexture | null {
+    return this.clipToWater ? this.mask : null
   }
 
   /**
-   * The map's style, or null while one is loading: getStyle throws then
-   * ("Style is not done loading"), e.g. when turning wind on swaps to the
-   * dark map just as the fill is created. style.load catches up after.
+   * Upload what changed and step the fade. Here, inside Mapbox's render,
+   * so its GL state cache isn't fooled by bindings changed elsewhere.
+   * False while there's nothing to draw.
    */
-  private style_(): mapboxgl.StyleSpecification | null {
-    try {
-      return this.map.getStyle() ?? null
-    } catch {
-      return null
+  private prepare(gl: WebGL2RenderingContext): boolean {
+    const map = this.map
+    const geometry = this.geometry
+    if (!map || !this.program || !geometry) return false
+    if (this.drawn !== geometry) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer)
+      gl.bufferData(gl.ARRAY_BUFFER, geometry.vertices, gl.STATIC_DRAW)
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.indexBuffer)
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geometry.indices, gl.STATIC_DRAW)
+      this.drawn = geometry
     }
+    const { width, height } = this.spec.meta
+    for (const k of [0, 1]) {
+      const data = this.data[k]
+      if (!data || this.uploaded[k]) continue
+      gl.bindTexture(gl.TEXTURE_2D, this.textures[k])
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.R8,
+        width,
+        height,
+        0,
+        gl.RED,
+        gl.UNSIGNED_BYTE,
+        data
+      )
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
+      this.uploaded[k] = true
+    }
+    this.mixValue = 0
+    if (this.fadeStart) {
+      const t = (performance.now() - this.fadeStart) / this.fadeMs
+      if (t >= 1) {
+        this.front = 1 - this.front
+        this.fadeStart = 0
+      } else {
+        this.mixValue = t
+        map.triggerRepaint()
+      }
+    }
+    return !!this.data[this.front] && geometry.indices.length > 0
   }
 
-  /** The Standard basemap's import id, if the style imports one. */
-  private basemapImport(): string | null {
-    return this.style_()?.imports?.[0]?.id ?? null
+  /**
+   * Before the map draws: the water mask, into a texture the size of the
+   * screen, for the particles (CanvasOverlayLayer.mask) to be cut to.
+   */
+  prerender(gl: WebGL2RenderingContext, matrix: number[]): void {
+    if (!this.clipToWater) return
+    const ready = this.prepare(gl)
+    const w = gl.drawingBufferWidth
+    const h = gl.drawingBufferHeight
+    if (!this.mask || this.maskSize[0] !== w || this.maskSize[1] !== h) {
+      if (!this.mask) this.mask = gl.createTexture()
+      if (!this.maskFbo) this.maskFbo = gl.createFramebuffer()
+      gl.bindTexture(gl.TEXTURE_2D, this.mask)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA8,
+        w,
+        h,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        null
+      )
+      this.maskSize = [w, h]
+    }
+    const framebuffer = gl.getParameter(gl.FRAMEBUFFER_BINDING)
+    const viewport = gl.getParameter(gl.VIEWPORT) as Int32Array
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.maskFbo)
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.TEXTURE_2D,
+      this.mask,
+      0
+    )
+    gl.viewport(0, 0, w, h)
+    gl.clearColor(0, 0, 0, 0)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    if (ready) this.draw(gl, matrix, true)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer)
+    gl.viewport(viewport[0], viewport[1], viewport[2], viewport[3])
   }
+
+  render(gl: WebGL2RenderingContext, matrix: number[]): void {
+    // With a mask, prerender has already prepared this frame.
+    if (!this.clipToWater && !this.prepare(gl)) return
+    if (!this.map || !this.geometry || !this.data[this.front]) return
+    this.draw(gl, matrix, false)
+  }
+
+  private draw(
+    gl: WebGL2RenderingContext,
+    matrix: number[],
+    maskOnly: boolean
+  ): void {
+    const map = this.map
+    const geometry = this.geometry
+    if (!map || !geometry || !geometry.indices.length) return
+    const { width, height, lon0, lat0, step } = this.spec.meta
+    const mixValue = this.mixValue
+    gl.useProgram(this.program)
+    gl.bindVertexArray(this.vao)
+    const [ox, oy] = geometry.origin
+    gl.uniform2f(this.loc.u_origin, ox, oy)
+    gl.uniform3f(this.loc.u_grid, lon0, lat0, step)
+    gl.uniform2f(this.loc.u_size, width, height)
+    gl.uniform1f(this.loc.u_mix, mixValue)
+    gl.uniform1f(this.loc.u_maskOnly, maskOnly ? 1 : 0)
+    const bind = (unit: number, tex: WebGLTexture | null, name: string): void => {
+      gl.activeTexture(gl.TEXTURE0 + unit)
+      gl.bindTexture(gl.TEXTURE_2D, tex)
+      gl.uniform1i(this.loc[name], unit)
+    }
+    bind(0, this.textures[this.front], 'u_from')
+    bind(1, this.textures[mixValue ? 1 - this.front : this.front], 'u_to')
+    bind(2, this.ramp, 'u_ramp')
+    gl.disable(gl.DEPTH_TEST)
+    gl.disable(gl.STENCIL_TEST)
+    gl.disable(gl.CULL_FACE)
+    gl.disable(gl.BLEND)
+
+    // Once per world copy in view, so the fill carries on across the
+    // antimeridian.
+    const bounds = map.getBounds()
+    const first = bounds ? Math.floor(mercX(bounds.getWest())) : 0
+    const last = bounds ? Math.floor(mercX(bounds.getEast())) : 0
+    const total = geometry.indices.length
+    for (let copy = first; copy <= last; copy++) {
+      const translate = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ox + copy, oy, 0, 1]
+      gl.uniformMatrix4fv(this.loc.u_matrix, false, multiply(matrix, translate))
+      // The coarse stand-ins outside the detailed area, then the detailed.
+      if (geometry.coarseCount) {
+        gl.uniform4f(this.loc.u_box, ...geometry.box)
+        gl.drawElements(gl.TRIANGLES, geometry.coarseCount, gl.UNSIGNED_INT, 0)
+      }
+      gl.uniform4f(this.loc.u_box, ...NO_BOX)
+      gl.drawElements(
+        gl.TRIANGLES,
+        total - geometry.coarseCount,
+        gl.UNSIGNED_INT,
+        geometry.coarseCount * 4
+      )
+    }
+    gl.bindVertexArray(null)
+  }
+}
+
+/**
+ * The fill and what goes with it on the map: the water sources it's cut to,
+ * the coastline, and our place names. Re-added after a style swap.
+ */
+export class FieldFill {
+  private map: mapboxgl.Map
+  private style: FieldFillStyle
+  private spec: FieldSpec
+  private rampTop: number
+  private gpu: GpuFill
+  private dark = false
+  // Whether the basemap showed its own place labels before we hid them.
+  private savedLabels: { importId: string; value: unknown } | null = null
+
+  constructor(map: mapboxgl.Map, spec: FieldSpec, style: FieldFillStyle) {
+    this.map = map
+    this.style = style
+    this.spec = spec
+    this.rampTop = style.colorStops[style.colorStops.length - 1][0]
+    const clip = style.clipToWater !== false
+    this.gpu = new GpuFill(
+      spec,
+      style.colorStops,
+      clip,
+      style.slot ?? 'bottom'
+    )
+    this.waterMask = clip ? this.gpu : null
+    map.on('style.load', this.onStyleLoad)
+    this.install()
+  }
+
+  /** Show a frame, cross-fading from the current one over `fadeMs`. */
+  setFrame(frame: Uint8Array, fadeMs = 0): void {
+    this.gpu.show(fieldTexture(this.spec, frame, this.rampTop), fadeMs)
+  }
+
+  /**
+   * Where the fill shows, as a screen-sized texture redrawn each frame, for
+   * the particles to be cut to (water fills only; null otherwise).
+   */
+  readonly waterMask: WaterMask | null
 
   /** The map theme changed: recolour our place labels to match it. */
   setDark(dark: boolean): void {
@@ -299,6 +651,106 @@ export class FieldFill {
         this.map.setPaintProperty(id, key as 'text-color', value as string)
       }
     }
+  }
+
+  destroy(): void {
+    this.map.off('style.load', this.onStyleLoad)
+    this.restoreBasemapLabels()
+    try {
+      for (const id of [
+        ...LABEL_LAYERS,
+        COAST_LAYER,
+        GPU_LAYER,
+        SEA_LOADER,
+        SEA_COARSE_LOADER,
+      ]) {
+        if (this.map.getLayer(id)) this.map.removeLayer(id)
+      }
+      for (const id of [WATER_SOURCE, SEA_SOURCE, SEA_COARSE_SOURCE]) {
+        if (this.map.getSource(id)) this.map.removeSource(id)
+      }
+    } catch {
+      // The map itself is being torn down.
+    }
+  }
+
+  /** The basemap import (Mapbox Standard), or null while a style loads. */
+  private basemap(): mapboxgl.ImportSpecification | null {
+    try {
+      return this.map.getStyle()?.imports?.[0] ?? null
+    } catch {
+      // getStyle throws while a style is loading; style.load comes after.
+      return null
+    }
+  }
+
+  // A style swap (theme change) drops our sources and layers, and brings
+  // back the basemap's own place labels.
+  private onStyleLoad = (): void => {
+    this.savedLabels = null
+    this.install()
+  }
+
+  /** Add whatever of ours the style lacks (first use, or after a swap). */
+  private install = (): void => {
+    const map = this.map
+    const basemap = this.basemap()
+    if (!basemap) return
+    const slot = this.style.slot ?? 'bottom'
+    const clip = this.style.clipToWater !== false
+    try {
+      this.hideBasemapLabels(basemap.id)
+      // The sea tiles load only while a layer uses them: one that draws
+      // nothing keeps them coming.
+      const loader = (source: string, id: string, maxzoom: number): void => {
+        if (!map.getSource(source)) {
+          map.addSource(source, { type: 'vector', tiles: [seaTileUrl()], maxzoom })
+        }
+        if (!map.getLayer(id)) {
+          map.addLayer({
+            id,
+            type: 'fill',
+            source,
+            'source-layer': SEA_SOURCE_LAYER,
+            slot,
+            paint: { 'fill-opacity': 0 },
+          })
+        }
+      }
+      if (clip) {
+        loader(SEA_SOURCE, SEA_LOADER, SEA_MAX_ZOOM)
+        loader(SEA_COARSE_SOURCE, SEA_COARSE_LOADER, SEA_COARSE_MAX_ZOOM)
+      }
+      if (!map.getLayer(GPU_LAYER)) map.addLayer(this.gpu)
+      const coast = this.style.coastline
+      if (coast && !map.getLayer(COAST_LAYER)) {
+        this.addWaterSource()
+        map.addLayer({
+          id: COAST_LAYER,
+          type: 'line',
+          source: WATER_SOURCE,
+          'source-layer': WATER_SOURCE_LAYER,
+          slot,
+          paint: {
+            'line-color': coast.color,
+            'line-width': coast.width,
+            'line-emissive-strength': 1,
+          },
+        })
+      }
+      this.addLabelLayers(basemap)
+    } catch {
+      // The style is mid-load; style.load tries again.
+    }
+  }
+
+  /** Mapbox Streets, for the coastline and the place names. */
+  private addWaterSource(): void {
+    if (this.map.getSource(WATER_SOURCE)) return
+    this.map.addSource(WATER_SOURCE, {
+      type: 'vector',
+      url: 'mapbox://mapbox.mapbox-streets-v8',
+    })
   }
 
   /** Paint for our place labels in the current theme, if we draw them. */
@@ -315,46 +767,14 @@ export class FieldFill {
     }
   }
 
-  /** Show a frame, cross-fading from the current one over `fadeMs`. */
-  setFrame(frame: Uint8Array, fadeMs = 0): void {
-    this.frame = frame
-    this.request(fadeMs)
-  }
-
-  /**
-   * The fill's own opacity at a point, 0..1 (before the layer's overall
-   * opacity): 0 on land and inland water, 1 on the sea. Null
-   * outside the last painted area, before the first paint, or when the fill
-   * isn't cut to the sea.
-   */
-  opacityAt(lon: number, lat: number): number | null {
-    const p = this.painted
-    if (!p) return null
-    const span = p.ext.east - p.ext.west
-    const dx = (((lon - p.ext.west) % 360) + 360) % 360
-    if (dx >= span) return null
-    const y = mercatorY(lat)
-    if (y < p.ext.yNorth || y >= p.ext.ySouth) return null
-    const i = Math.min(p.w - 1, Math.floor((dx / span) * p.w))
-    const j = Math.min(
-      p.h - 1,
-      Math.floor(((y - p.ext.yNorth) / (p.ext.ySouth - p.ext.yNorth)) * p.h)
-    )
-    return p.alpha[j * p.w + i] / 255
-  }
-
   /** Hide the basemap's place labels for our own (placeLabels). */
-  private hideBasemapLabels(): void {
-    const importId = this.basemapImport()
-    if (!this.style.placeLabels || !importId || this.savedLabels) return
-    try {
-      const value = this.map.getConfigProperty(importId, 'showPlaceLabels')
-      this.map.setConfigProperty(importId, 'showPlaceLabels', false)
-      this.savedLabels = { importId, value }
-      this.ensureWater()
-    } catch {
-      // Style mid-load; style.load tries again.
+  private hideBasemapLabels(importId: string): void {
+    if (!this.style.placeLabels || this.savedLabels?.importId === importId) {
+      return
     }
+    const value = this.map.getConfigProperty(importId, 'showPlaceLabels')
+    this.map.setConfigProperty(importId, 'showPlaceLabels', false)
+    this.savedLabels = { importId, value }
   }
 
   private restoreBasemapLabels(): void {
@@ -373,640 +793,35 @@ export class FieldFill {
   }
 
   /**
-   * Our place names: Mapbox Standard's country and settlement label layers,
-   * copied from the basemap as it is loaded (basemapLabels.ts), painted as
+   * Our place names: Mapbox Standard's country and town label layers,
+   * copied from the basemap as loaded (basemapLabels.ts), painted as
    * placeLabels says.
    */
-  private addLabelLayers(): void {
+  private addLabelLayers(basemap: mapboxgl.ImportSpecification): void {
     const paint = this.labelPaint()
-    const importId = this.basemapImport()
-    if (!paint || !importId || !this.usesSlots()) return
-    const basemap = this.style_()?.imports?.find((i) => i.id === importId)?.data
-    if (!basemap) return
-    const schema = basemap.schema ?? {}
+    const data = basemap.data
+    if (!paint || !data || typeof data === 'string') return
+    const schema = data.schema ?? {}
     // The basemap's current setting, else its default.
     const lookup = (key: string): unknown => {
       try {
-        const value = this.map.getConfigProperty(importId, key)
+        const value = this.map.getConfigProperty(basemap.id, key)
         if (value !== null && value !== undefined) return value
       } catch {
         // Fall through to the default.
       }
       return schema[key]?.default ?? null
     }
+    this.addWaterSource()
     BASEMAP_LABEL_LAYERS.forEach((from, i) => {
       const id = LABEL_LAYERS[i]
       if (this.map.getLayer(id)) return
-      const layer = copyLabelLayer(
-        basemap,
-        from,
-        id,
-        WATER_SOURCE,
-        paint,
-        lookup
-      )
-      if (layer) this.map.addLayer({ ...layer, slot: LABEL_SLOT })
+      const layer = copyLabelLayer(data, from, id, WATER_SOURCE, paint, lookup)
+      if (!layer) return
+      if (id === 'field-fill-label-minor') {
+        layer.minzoom = Math.max(layer.minzoom ?? 0, MINOR_LABEL_MIN_ZOOM)
+      }
+      this.map.addLayer({ ...layer, slot: LABEL_SLOT })
     })
   }
-
-  destroy(): void {
-    this.destroyed = true
-    this.cancelFade()
-    this.sampler.destroy()
-    this.map.off('moveend', this.moveEndHandler)
-    this.map.off('style.load', this.styleLoadHandler)
-    this.map.off('sourcedata', this.sourceDataHandler)
-    this.map.off('idle', this.idleHandler)
-    this.restoreBasemapLabels()
-    try {
-      for (const id of [
-        ...LAYER_IDS,
-        WATER_LAYER,
-        COAST_LAYER,
-        ...LABEL_LAYERS,
-      ]) {
-        if (this.map.getLayer(id)) this.map.removeLayer(id)
-      }
-      for (const id of [...LAYER_IDS, WATER_SOURCE]) {
-        if (this.map.getSource(id)) this.map.removeSource(id)
-      }
-    } catch {
-      // The map itself is being torn down.
-    }
-  }
-
-  /** Standard-based styles place layers by slot rather than by layer id. */
-  private usesSlots(): boolean {
-    return !!this.style_()?.imports?.length
-  }
-
-  /**
-   * Add our water source and its invisible layer if the style lacks them
-   * (first use, or after a style swap). False while they can't be added yet.
-   */
-  private ensureWater(): boolean {
-    try {
-      if (!this.map.getSource(WATER_SOURCE)) {
-        this.map.addSource(WATER_SOURCE, {
-          type: 'vector',
-          url: 'mapbox://mapbox.mapbox-streets-v8',
-        })
-      }
-      if (!this.map.getLayer(WATER_LAYER)) {
-        this.map.addLayer(
-          {
-            id: WATER_LAYER,
-            type: 'fill',
-            source: WATER_SOURCE,
-            'source-layer': WATER_SOURCE_LAYER,
-            paint: { 'fill-opacity': 0 },
-            ...(this.usesSlots() ? { slot: FILL_SLOT } : {}),
-          },
-          this.usesSlots() ? undefined : this.firstSymbolLayer()
-        )
-      }
-      const coast = this.style.coastline
-      if (coast && !this.map.getLayer(COAST_LAYER)) {
-        this.map.addLayer(
-          {
-            id: COAST_LAYER,
-            type: 'line',
-            source: WATER_SOURCE,
-            'source-layer': WATER_SOURCE_LAYER,
-            paint: {
-              'line-color': coast.color,
-              'line-width': coast.width,
-              'line-emissive-strength': 1,
-            },
-            ...(this.usesSlots() ? { slot: this.fillSlot } : {}),
-          },
-          this.usesSlots() ? undefined : this.firstSymbolLayer()
-        )
-      }
-      this.addLabelLayers()
-      return true
-    } catch {
-      // The style is mid-load; the next render tries again.
-      return false
-    }
-  }
-
-  /**
-   * Resolves once the water tiles for the current view have loaded (or after
-   * a timeout, when the land mask stands in until they arrive).
-   */
-  private waterLoaded(): Promise<void> {
-    if (!this.ensureWater()) {
-      return Promise.resolve()
-    }
-    // isSourceLoaded throws for a missing source (a theme swap drops it).
-    const loaded = (): boolean =>
-      !this.map.getSource(WATER_SOURCE) || this.map.isSourceLoaded(WATER_SOURCE)
-    if (loaded()) return Promise.resolve()
-    return new Promise((resolve) => {
-      const done = (): void => {
-        clearTimeout(timer)
-        this.map.off('sourcedata', onData)
-        resolve()
-      }
-      // Only tile events count: the source reports "loaded" once its TileJSON
-      // arrives, before it has asked for a single tile.
-      const onData = (e: mapboxgl.MapSourceDataEvent): void => {
-        if (e.sourceId === WATER_SOURCE && e.tile && loaded()) done()
-      }
-      const timer = setTimeout(done, LOAD_TIMEOUT_MS)
-      this.map.on('sourcedata', onData)
-    })
-  }
-
-  /**
-   * The map's water shapes from its loaded tiles. Null until the water tiles
-   * for the view have loaded.
-   */
-  private waterFeatures(): TileFeature[] | null {
-    if (!this.ensureWater()) return null
-    try {
-      const features = this.map.querySourceFeatures(WATER_SOURCE, {
-        sourceLayer: WATER_SOURCE_LAYER,
-      })
-      return features.length ? features : null
-    } catch {
-      return null
-    }
-  }
-
-  private request(fadeMs: number): void {
-    this.nextFadeMs = fadeMs
-    if (this.busy) {
-      this.dirty = true
-      return
-    }
-    void this.run()
-  }
-
-  private async run(): Promise<void> {
-    this.busy = true
-    try {
-      do {
-        this.dirty = false
-        await this.renderOnce(this.nextFadeMs)
-      } while (this.dirty && !this.destroyed)
-    } finally {
-      this.busy = false
-    }
-  }
-
-  private extent(): Extent {
-    const world = {
-      west: -180,
-      east: 180,
-      yNorth: mercatorY(MAX_MERCATOR_LAT),
-      ySouth: mercatorY(-MAX_MERCATOR_LAT),
-    }
-    const bounds = this.viewBounds()
-    if (!bounds || this.map.getZoom() < WORLD_ZOOM) return world
-    let west = bounds.west
-    let east = bounds.east
-    const dx = (east - west) * MARGIN
-    west -= dx
-    east += dx
-    if (east - west >= 360) {
-      west = -180
-      east = 180
-    }
-    const yN = mercatorY(Math.min(bounds.north, MAX_MERCATOR_LAT))
-    const yS = mercatorY(Math.max(bounds.south, -MAX_MERCATOR_LAT))
-    const dy = (yS - yN) * MARGIN
-    return {
-      west,
-      east,
-      yNorth: Math.max(world.yNorth, yN - dy),
-      ySouth: Math.min(world.ySouth, yS + dy),
-    }
-  }
-
-  /**
-   * Build the water mask for `grid` (the coarse grid for `ext`, from the
-   * sampler) as seen at `zoom`, which paintColour cuts the colour to.
-   */
-  private paintMask(grid: FillValues, ext: Extent, zoom: number): void {
-    if (!this.clips) {
-      this.painted = null
-      return
-    }
-    const { w, h, maskSea } = grid
-    // The image Mapbox shows, about one pixel per CSS px, so the coastline
-    // is crisp. The canvas does the per-pixel work: colour scaled up
-    // smoothly from the coarse grid, cut to the water mask.
-    const worldPx = 512 * 2 ** zoom
-    const screenW = ((ext.east - ext.west) / 360) * worldPx
-    const screenH = (ext.ySouth - ext.yNorth) * worldPx
-    const scale = Math.min(
-      1,
-      Math.sqrt(FINE_MAX_PIXELS / (screenW * screenH)),
-      FINE_MAX_SIDE / screenW,
-      FINE_MAX_SIDE / screenH
-    )
-    const fw = Math.max(w, Math.round(screenW * scale))
-    const fh = Math.max(h, Math.round(screenH * scale))
-    const mask = this.sizedContext(this.maskCanvas, fw, fh)
-    const scratch = this.sizedContext(this.scratchCanvas, w, h, true)
-    if (!mask || !scratch) return
-
-    // The mask. Everywhere first, the land mask's sea, blended: what shows
-    // in the margin outside the view.
-    scratch.putImageData(maskImage(maskSea, w, h), 0, 0)
-    mask.imageSmoothingEnabled = true
-    mask.drawImage(this.scratchCanvas, 0, 0, fw, fh)
-    // Inside the view, the map's own water shapes (once loaded), minus
-    // lakes and reservoirs.
-    this.waterTilesChanged = false
-    const features = this.waterFeatures()
-    if (features) {
-      const box = this.viewBox(ext, fw, fh)
-      mask.save()
-      mask.beginPath()
-      mask.rect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0)
-      mask.clip()
-      mask.clearRect(0, 0, fw, fh)
-      traceWater(mask, seaPolygons(features, this.field.coverage), ext, fw, fh)
-      mask.restore()
-    }
-
-    // Particles follow the mask (not the ramp's alpha, so crests stay on
-    // calm water the fill leaves clear), kept at the coarse size.
-    scratch.clearRect(0, 0, w, h)
-    scratch.drawImage(this.maskCanvas, 0, 0, w, h)
-    const shrunk = scratch.getImageData(0, 0, w, h).data
-    const alpha = new Uint8Array(w * h)
-    for (let k = 0; k < alpha.length; k++) alpha[k] = shrunk[k * 4 + 3]
-    this.painted = { ext, w, h, alpha }
-  }
-
-  /** Colour `values` (the coarse grid) into the canvas, cut to the mask. */
-  private paintColour(values: Float32Array, w: number, h: number): void {
-    const colour = new ImageData(
-      colourValues(
-        values,
-        this.style.colorStops,
-        this.lut
-      ) as Uint8ClampedArray<ArrayBuffer>,
-      w,
-      h
-    )
-    // Unclipped, there's no coastline to keep crisp: the coarse grid is the
-    // image, and Mapbox's linear resampling smooths it on screen.
-    if (!this.clips) {
-      this.sizedContext(this.canvas, w, h)?.putImageData(colour, 0, 0)
-      return
-    }
-    const { width: fw, height: fh } = this.maskCanvas
-    const scratch = this.sizedContext(this.scratchCanvas, w, h, true)
-    const out = this.sizedContext(this.canvas, fw, fh)
-    if (!scratch || !out) return
-    scratch.putImageData(colour, 0, 0)
-    out.imageSmoothingEnabled = true
-    out.drawImage(this.scratchCanvas, 0, 0, fw, fh)
-    out.globalCompositeOperation = 'destination-in'
-    out.drawImage(this.maskCanvas, 0, 0)
-    out.globalCompositeOperation = 'source-over'
-  }
-
-  /** `canvas` resized to w × h (which clears it), with its 2D context. */
-  private sizedContext(
-    canvas: HTMLCanvasElement,
-    w: number,
-    h: number,
-    willReadFrequently = false
-  ): CanvasRenderingContext2D | null {
-    canvas.width = w
-    canvas.height = h
-    return canvas.getContext('2d', { willReadFrequently })
-  }
-
-  /** The visible map's pixel box within `ext` rendered at w × h. */
-  private viewBox(ext: Extent, w: number, h: number): PixelBox {
-    const view = this.viewBounds()
-    if (!view) return { x0: 0, x1: -1, y0: 0, y1: -1 }
-    const span = ext.east - ext.west
-    const ySpan = ext.ySouth - ext.yNorth
-    return {
-      x0: Math.floor(((view.west - ext.west) / span) * w),
-      x1: Math.ceil(((view.east - ext.west) / span) * w),
-      y0: Math.floor(((mercatorY(view.north) - ext.yNorth) / ySpan) * h),
-      y1: Math.ceil(((mercatorY(view.south) - ext.yNorth) / ySpan) * h),
-    }
-  }
-
-  /**
-   * The whole map container's bounds. Not getBounds(): with camera padding
-   * (a spot panel open, or left behind after one closed) that returns only
-   * the padded inset, and the fill stopped at the inset's edge.
-   */
-  private viewBounds(): {
-    west: number
-    east: number
-    north: number
-    south: number
-  } | null {
-    const { clientWidth: w, clientHeight: h } = this.map.getContainer()
-    if (!w || !h) return null
-    try {
-      const corners = [
-        [0, 0],
-        [w, 0],
-        [w, h],
-        [0, h],
-      ].map(([x, y]) => this.map.unproject([x, y]))
-      const lngs = corners.map((c) => c.lng)
-      const lats = corners.map((c) => c.lat)
-      return {
-        west: Math.min(...lngs),
-        east: Math.max(...lngs),
-        north: Math.max(...lats),
-        south: Math.min(...lats),
-      }
-    } catch {
-      return null
-    }
-  }
-
-  private get fillSlot(): string {
-    return this.style.slot ?? FILL_SLOT
-  }
-
-  private get clips(): boolean {
-    return this.style.clipToWater !== false
-  }
-
-  private async renderOnce(fadeMs: number): Promise<void> {
-    if (!this.frame || this.destroyed) return
-    // Paint with the real coastline from the start, not the coarse mask
-    // first and the real one a moment later.
-    if (this.clips) await this.waterLoaded()
-    // Unclipped, the water shapes are only needed for the coastline.
-    else if (this.style.coastline) this.ensureWater()
-    const frame = this.frame
-    if (!frame || this.destroyed) return
-    const ext = this.extent()
-    const zoom = this.map.getZoom()
-    const grid = await this.sampler.sample(frame, ext, this.clips)
-    if (this.destroyed) return
-    const from = this.morphFrom(frame, ext, zoom, fadeMs)
-    if (from) {
-      await this.morph(from, grid, frame, fadeMs)
-      return
-    }
-    this.paintMask(grid, ext, zoom)
-    this.paintColour(grid.values, grid.w, grid.h)
-    const north = latFromMercatorY(ext.yNorth)
-    const south = latFromMercatorY(ext.ySouth)
-    const coordinates: [
-      [number, number],
-      [number, number],
-      [number, number],
-      [number, number],
-    ] = [
-      [ext.west, north],
-      [ext.east, north],
-      [ext.east, south],
-      [ext.west, south],
-    ]
-
-    // A style still loading (a theme swap mid-render) refuses sources and
-    // layers; style.load renders again once it's ready.
-    if (!this.style_()) return
-    const slot = this.added[this.front] ? 1 - this.front : this.front
-    const id = LAYER_IDS[slot]
-    // That layer may still be fading out of the last change: end the fade
-    // so it's hidden before its picture changes.
-    this.fade?.finish()
-    const shown = this.slotCanvases[slot]
-    // Resizing clears it.
-    const ctx = this.sizedContext(shown, this.canvas.width, this.canvas.height)
-    if (!ctx) return
-    ctx.drawImage(this.canvas, 0, 0)
-
-    const source = this.map.getSource(id) as mapboxgl.CanvasSource | undefined
-    if (source && this.added[slot]) {
-      source.setCoordinates(coordinates)
-      // A still canvas source re-reads its canvas only while playing.
-      source.play()
-    } else {
-      this.map.addSource(id, {
-        type: 'canvas',
-        canvas: shown,
-        coordinates,
-        animate: false,
-      })
-      this.map.addLayer(
-        {
-          id,
-          type: 'raster',
-          source: id,
-          paint: {
-            'raster-opacity': 0,
-            'raster-fade-duration': 0,
-            'raster-resampling': 'linear',
-            // Unlit: Mapbox Standard shades every layer by its light preset
-            // (dusk in the dark map), which tinted the ramp dark.
-            'raster-emissive-strength': 1,
-          },
-          ...(this.usesSlots() ? { slot: this.fillSlot } : {}),
-        },
-        this.usesSlots() ? undefined : this.firstSymbolLayer()
-      )
-      this.added[slot] = true
-      this.stack = [...this.stack.filter((s) => s !== slot), slot]
-      // Keep the coastline over the fill.
-      if (this.map.getLayer(COAST_LAYER)) {
-        this.map.moveLayer(
-          COAST_LAYER,
-          this.usesSlots() ? undefined : this.firstSymbolLayer()
-        )
-      }
-    }
-    // Let the map upload the picture before fading it in.
-    await this.rendered(2)
-    ;(this.map.getSource(id) as mapboxgl.CanvasSource | undefined)?.pause()
-    if (this.destroyed) return
-
-    // The style may have been swapped meanwhile, taking the layer with it;
-    // style.load renders again.
-    if (!this.style_() || !this.map.getLayer(id)) return
-
-    this.crossFade(slot, fadeMs)
-    this.front = slot
-    this.shown = { ext, zoom, grid, frame }
-  }
-
-  /**
-   * The values to morph a new frame from: what's on screen, if it's another
-   * frame drawn for this same view, and there's time to morph.
-   */
-  private morphFrom(
-    frame: Uint8Array,
-    ext: Extent,
-    zoom: number,
-    ms: number
-  ): FillValues | null {
-    const shown = this.shown
-    if (!shown || ms < MORPH_MIN_MS || shown.frame === frame) return null
-    if (shown.zoom !== zoom || !sameExtent(shown.ext, ext)) return null
-    if (!this.added[this.front] || !this.map.getLayer(LAYER_IDS[this.front])) {
-      return null
-    }
-    return shown.grid
-  }
-
-  /**
-   * Move the picture on screen from `from`'s values to `to`'s over `ms`:
-   * each step blends the values and recolours them, so colours travel
-   * along the ramp rather than one picture dissolving into the next. The
-   * view hasn't moved, so the mask stays; only the colour is redrawn, in
-   * place. A newer request ends it early and morphs on from where it got.
-   */
-  private async morph(
-    from: FillValues,
-    to: FillValues,
-    frame: Uint8Array,
-    ms: number
-  ): Promise<void> {
-    const shown = this.shown
-    if (!shown) return
-    this.fade?.finish()
-    const slot = this.front
-    const id = LAYER_IDS[slot]
-    const start = performance.now()
-    for (;;) {
-      const t = Math.min(1, (performance.now() - start) / ms)
-      const values = t >= 1 ? to.values : blendValues(from.values, to.values, t)
-      this.paintColour(values, to.w, to.h)
-      const source = this.map.getSource(id) as mapboxgl.CanvasSource | undefined
-      if (!source || !this.style_()) return
-      const ctx = this.sizedContext(
-        this.slotCanvases[slot],
-        this.canvas.width,
-        this.canvas.height
-      )
-      ctx?.drawImage(this.canvas, 0, 0)
-      source.play()
-      // Every other map frame (~30 steps a second): smooth for colour, and
-      // half the picture uploads.
-      await this.rendered(MORPH_STEP_FRAMES)
-      ;(this.map.getSource(id) as mapboxgl.CanvasSource | undefined)?.pause()
-      this.shown = {
-        ext: shown.ext,
-        zoom: shown.zoom,
-        grid: { ...to, values },
-        frame: t >= 1 ? frame : null,
-      }
-      if (t >= 1 || this.dirty || this.destroyed) return
-    }
-  }
-
-  /**
-   * Fade layer `slot` in over `ms`, and the one it replaces out, keeping the
-   * fill's cover constant throughout (crossFadeOpacities). Driven per frame:
-   * Mapbox's own opacity transitions are linear in each layer, which is the
-   * mid-fade dip this avoids.
-   */
-  private crossFade(slot: number, ms: number): void {
-    this.fade?.finish()
-    const id = LAYER_IDS[slot]
-    const otherSlot = 1 - slot
-    const other =
-      slot !== this.front && this.map.getLayer(LAYER_IDS[otherSlot])
-        ? LAYER_IDS[otherSlot]
-        : null
-    const onTop = this.stack.indexOf(slot) > this.stack.indexOf(otherSlot)
-    const opacity = this.style.opacity
-    const instant = { duration: 0, delay: 0 }
-    for (const layer of other ? [id, other] : [id]) {
-      this.map.setPaintProperty(layer, 'raster-opacity-transition', instant)
-    }
-    const apply = (t: number): boolean => {
-      if (this.destroyed || !this.style_() || !this.map.getLayer(id)) {
-        return false
-      }
-      if (other && this.map.getLayer(other)) {
-        const o = crossFadeOpacities(t, opacity, onTop)
-        this.map.setPaintProperty(id, 'raster-opacity', o.incoming)
-        this.map.setPaintProperty(other, 'raster-opacity', o.outgoing)
-      } else {
-        this.map.setPaintProperty(id, 'raster-opacity', t * opacity)
-      }
-      return true
-    }
-    if (ms <= 0) {
-      apply(1)
-      return
-    }
-    const start = performance.now()
-    const fade = {
-      raf: 0,
-      finish: (): void => {
-        cancelAnimationFrame(fade.raf)
-        if (this.fade === fade) this.fade = null
-        apply(1)
-      },
-    }
-    const step = (): void => {
-      const t = (performance.now() - start) / ms
-      if (t >= 1) {
-        fade.finish()
-        return
-      }
-      if (!apply(t)) {
-        this.cancelFade()
-        return
-      }
-      fade.raf = requestAnimationFrame(step)
-    }
-    this.fade = fade
-    apply(0)
-    fade.raf = requestAnimationFrame(step)
-  }
-
-  /** Stop the fade where it is (its layers are going away). */
-  private cancelFade(): void {
-    if (this.fade) cancelAnimationFrame(this.fade.raf)
-    this.fade = null
-  }
-
-  /** Resolves after the map has drawn `frames` more frames (or a timeout). */
-  private rendered(frames: number): Promise<void> {
-    return new Promise((resolve) => {
-      let left = frames
-      const done = (): void => {
-        clearTimeout(timer)
-        this.map.off('render', onRender)
-        resolve()
-      }
-      const onRender = (): void => {
-        if (--left <= 0) done()
-      }
-      // A hidden tab draws nothing; don't wait on it.
-      const timer = setTimeout(done, RENDER_TIMEOUT_MS)
-      this.map.on('render', onRender)
-      this.map.triggerRepaint()
-    })
-  }
-
-  /**
-   * Under the labels, so place names stay readable over the fill (classic
-   * styles; Standard ones use FILL_SLOT instead).
-   */
-  private firstSymbolLayer(): string | undefined {
-    return this.style_()?.layers?.find((l) => l.type === 'symbol')?.id
-  }
-}
-
-function sameExtent(a: Extent, b: Extent): boolean {
-  return (
-    a.west === b.west &&
-    a.east === b.east &&
-    a.yNorth === b.yNorth &&
-    a.ySouth === b.ySouth
-  )
 }

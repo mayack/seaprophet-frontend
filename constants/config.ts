@@ -216,5 +216,13 @@ export const CONFIG = {
       satelliteLight: 'mapbox://styles/mayack/cmrag6smr000b01qz2j00as4h',
       satelliteDark: 'mapbox://styles/mayack/cmragild3000a01r59dmg81ih',
     } satisfies MapboxStylesConfig,
+    /**
+     * The sea alone (OpenStreetMap's water polygons: no lakes or rivers), as
+     * vector tiles with a `sea` layer: a mapbox:// tileset, or a
+     * {z}/{x}/{y} URL. The swell fill is drawn on it. Built and uploaded by
+     * scripts/build-sea-tiles.sh and scripts/upload-sea-tiles.mjs;
+     * NEXT_PUBLIC_SEA_TILES overrides it (e.g. a local tile server).
+     */
+    seaTiles: process.env.NEXT_PUBLIC_SEA_TILES || 'mapbox://mayack.sea',
   },
 } as const

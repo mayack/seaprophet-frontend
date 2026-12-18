@@ -192,13 +192,13 @@ export function useMapLayer(
       wantedFrameRef.current = start
       setBandIndexState(start)
       engine.setField(loaded.field, frame)
-      if (loaded.field.fill) {
-        const created = new FieldFill(map, loaded.field, loaded.field.fill)
+      if (loaded.field.fill && loaded.field.spec) {
+        const created = new FieldFill(map, loaded.field.spec, loaded.field.fill)
         created.setDark(!lightRef.current)
         fill = created
         fillRef.current = created
-        // Crests live only where the fill shows, and fade with it.
-        engine.setVisibility((lon, lat) => created.opacityAt(lon, lat))
+        // Crests only on the water the fill colours.
+        engine.setMask(created.waterMask)
         created.setFrame(frame)
       }
     })()
