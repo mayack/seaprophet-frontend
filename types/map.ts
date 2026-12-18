@@ -169,8 +169,17 @@ export interface MapClustersConfig {
   textSize: number
 }
 
+/** The spot cards under the map (see CONFIG.map.spotCards). */
+export interface MapSpotCardsConfig {
+  /** Top the spots in view up to this many cards. */
+  minCards: number
+  /** Only top up with spots within this far of the map's centre (km). */
+  fillRadiusKm: number
+}
+
 export interface MapConfig {
   defaults: MapDefaults
+  spotCards: MapSpotCardsConfig
   location: MapLocationConfig
   interaction: MapInteractionConfig
   ui: MapUIConfig

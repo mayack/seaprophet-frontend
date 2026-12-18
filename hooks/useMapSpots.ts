@@ -88,10 +88,24 @@ export function useMapSpots({
 
     const spotsInView = spotsCache.getSpotsInBounds(currentBounds)
     const spotsToShow = withActiveSpot(spotsInView, activeSpotId)
-    const spotsForCarousel = addDistanceFromUserLocation(
-      spotsToShow,
-      userLocation
-    )
+    const center = map.getCenter()
+    const { minCards, fillRadiusKm } = CONFIG.map.spotCards
+    // In view first, nearest to the user first; then the top-up, nearest to
+    // the map's centre first.
+    const spotsForCarousel = [
+      ...addDistanceFromUserLocation(spotsToShow, userLocation),
+      ...addDistanceFromUserLocation(
+        nearestSpotsOutside(
+          spotsCache.getMappableSpots(),
+          spotsToShow,
+          { latitude: center.lat, longitude: center.lng },
+          minCards - spotsToShow.length,
+          fillRadiusKm
+        ),
+        userLocation,
+        false
+      ),
+    ]
 
     // Most moves end with the same spots in view, and a GPS poll often
     // changes no distance at the 0.1 km it's kept to: a fresh array would
@@ -233,23 +247,57 @@ function withActiveSpot(
   return [...spots, active]
 }
 
+/**
+ * Up to `count` spots from `all` that aren't in `exclude`, nearest to
+ * `center` first, within `radiusKm` of it.
+ */
+export function nearestSpotsOutside(
+  all: SpotSummary[],
+  exclude: SpotSummary[],
+  center: { latitude: number; longitude: number },
+  count: number,
+  radiusKm: number
+): SpotSummary[] {
+  if (count <= 0) return []
+  const excluded = new Set(exclude.map((spot) => spot.id))
+  return all
+    .filter((spot) => !excluded.has(spot.id))
+    .map((spot) => ({
+      spot,
+      km: calculateDistance(
+        center.latitude,
+        center.longitude,
+        spot.location.lat,
+        spot.location.long
+      ),
+    }))
+    .filter(({ km }) => km <= radiusKm)
+    .sort((a, b) => a.km - b.km)
+    .slice(0, count)
+    .map(({ spot }) => spot)
+}
+
 function addDistanceFromUserLocation(
   spots: SpotSummary[],
-  userLocation?: { latitude: number; longitude: number }
+  userLocation?: { latitude: number; longitude: number },
+  sortByDistance = true
 ): SpotSummary[] {
   if (!userLocation) {
     return spots.map((spot) => ({ ...spot, distance: undefined }))
   }
 
-  return [...spots]
-    .map((spot) => ({
-      ...spot,
-      distance: calculateDistance(
-        userLocation.latitude,
-        userLocation.longitude,
-        spot.location.lat,
-        spot.location.long
-      ),
-    }))
-    .sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity))
+  const withDistance = spots.map((spot) => ({
+    ...spot,
+    distance: calculateDistance(
+      userLocation.latitude,
+      userLocation.longitude,
+      spot.location.lat,
+      spot.location.long
+    ),
+  }))
+  return sortByDistance
+    ? withDistance.sort(
+        (a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity)
+      )
+    : withDistance
 }

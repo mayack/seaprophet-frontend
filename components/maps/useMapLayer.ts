@@ -9,7 +9,7 @@ import { createSwellField, fetchSwellFrame, fetchSwellMeta } from './swellData'
 import { loadLandMask } from '@/lib/landMask'
 import { useTopBar, type MapLayer } from '@/contexts/TopBarContext'
 import { useMapTheme } from './utils'
-import { nowFrameIndex, withinForecast } from './frameTimes'
+import { nearestFrameIndex, nowFrameIndex, withinForecast } from './frameTimes'
 
 export interface UseMapLayerReturn {
   activeLayer: MapLayer | null
@@ -84,7 +84,6 @@ const SOURCES: Record<MapLayer, LayerSource> = {
   },
 }
 
-const SCRUB_TRANSITION_MS = 350
 // Decoded frames kept in memory, all layers together, least recently used
 // dropped first. At 0.25° a wind frame is 2 MB and a swell frame 4 MB, so a
 // full playback would otherwise hold ~83 MB per layer. Dropped frames come
@@ -132,6 +131,13 @@ export function useMapLayer(
   // The frame the timeline is on, always in step with bandIndex. Guards
   // against a slow frame fetch landing after the user scrubbed on.
   const wantedFrameRef = useRef(0)
+  // The time picked on the timeline (a frame's ISO time), or null on "Now".
+  // Kept across a switch of layer, so the new one opens at the same moment
+  // rather than back at Now; cleared when the layers are turned off.
+  const pickedTimeRef = useRef<string | null>(null)
+  // The layer `times` (and bandIndex) belong to. While a newly picked layer
+  // loads, the timeline keeps showing the last one's, so it doesn't blank.
+  const timesLayerRef = useRef<MapLayer | null>(null)
   // Read when an engine is created, so one made while suspended starts paused.
   const suspendedRef = useRef(suspended)
   // Light map: particles switch to the field's deeper colours.
@@ -169,6 +175,7 @@ export function useMapLayer(
   )
 
   useEffect(() => {
+    if (!activeLayer) pickedTimeRef.current = null
     if (!map || !isLoaded || !activeLayer) return
     let cancelled = false
 
@@ -185,12 +192,16 @@ export function useMapLayer(
       frameBytesRef.current[activeLayer] = loaded.frameBytes
       const times = withinForecast(loaded.times)
       const start = nowFrameIndex(times)
-      const frame = await loadFrame(activeLayer, start)
+      // The time picked on the last layer, or Now.
+      const picked = pickedTimeRef.current
+      const index = picked ? nearestFrameIndex(times, picked, start) : start
+      const frame = await loadFrame(activeLayer, index)
       if (cancelled || !frame) return
+      timesLayerRef.current = activeLayer
       setTimes(times)
       setMinBandIndex(start)
-      wantedFrameRef.current = start
-      setBandIndexState(start)
+      wantedFrameRef.current = index
+      setBandIndexState(index)
       engine.setField(loaded.field, frame)
       if (loaded.field.fill && loaded.field.spec) {
         const created = new FieldFill(map, loaded.field.spec, loaded.field.fill)
@@ -210,7 +221,6 @@ export function useMapLayer(
       fill?.destroy()
       fillRef.current = null
       setIsPlaying(false)
-      setTimes(null)
     }
   }, [map, isLoaded, activeLayer, loadFrame])
 
@@ -244,6 +254,7 @@ export function useMapLayer(
       const following = wantedFrameRef.current + 1
       const next = following > count - 1 ? minBandIndex : following
       wantedFrameRef.current = next
+      pickedTimeRef.current = next === minBandIndex ? null : times[next]
       setBandIndexState(next)
       void loadFrame(layer, next).then((frame) => {
         if (frame && wantedFrameRef.current === next) {
@@ -266,10 +277,17 @@ export function useMapLayer(
       const clamped = Math.max(minBandIndex, Math.min(count - 1, index))
       setBandIndexState(clamped)
       wantedFrameRef.current = clamped
+      pickedTimeRef.current =
+        clamped === minBandIndex ? null : (times?.[clamped] ?? null)
+      // The timeline still shows the last layer's frames while this one
+      // loads: the load lands on the picked time instead.
+      if (timesLayerRef.current !== activeLayer) return
       void loadFrame(activeLayer, clamped).then((frame) => {
+        // Straight to the picked frame, no cross-fade: a click or drag
+        // should show that time at once (only playback morphs).
         if (frame && wantedFrameRef.current === clamped) {
-          engineRef.current?.setFrame(frame, SCRUB_TRANSITION_MS)
-          fillRef.current?.setFrame(frame, SCRUB_TRANSITION_MS)
+          engineRef.current?.setFrame(frame)
+          fillRef.current?.setFrame(frame)
         }
       })
     },

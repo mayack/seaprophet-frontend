@@ -57,8 +57,8 @@ export function LayersBar({
       className={cn(
         // The spot cards' radius (rounded-lg), so the two read as a set.
         'absolute z-10 gap-0 overflow-visible rounded-lg py-0 shadow-sm transition-[opacity,translate,bottom,right] duration-200 ease-out motion-reduce:transition-none',
-        // Across the width, up to max-w-sm, centred.
-        'inset-x-4 bottom-(--layers-bar-bottom) mx-auto max-w-sm',
+        // Across the width, up to max-w-md, centred.
+        'inset-x-4 bottom-(--layers-bar-bottom) mx-auto max-w-md',
         // Left of the desktop spot panel (SpotBox: lg:w-168 xl:w-200,
         // right-4), a gap clear of it.
         besidePanel &&

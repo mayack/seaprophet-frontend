@@ -3,6 +3,7 @@
 import React from 'react'
 import { Play, Pause } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 import { Slider as SliderPrimitive } from '@base-ui/react/slider'
 
 interface WindTimelineProps {
@@ -60,11 +61,10 @@ function trackLeft(fraction: number): string {
 }
 
 /**
- * Absolute label for a frame: "Now" on the current band, otherwise a short
- * weekday plus 24h local clock time — e.g. "Thu 12:00", "Sun 04:00".
+ * Absolute label for a frame, the first one too: a short weekday plus 24h
+ * local clock time — e.g. "Thu 12:00", "Sun 04:00".
  */
-function frameLabel(iso: string, isNow: boolean): string {
-  if (isNow) return 'Now'
+function frameLabel(iso: string): string {
   if (!iso) return '—'
   const date = frameDate(iso)
   const time = date.toLocaleTimeString(undefined, {
@@ -94,13 +94,39 @@ export function WindTimeline({
   bandTimes,
 }: WindTimelineProps): React.JSX.Element {
   const maxIndex = Math.max(minBandIndex, bandCount - 1)
+  const span = maxIndex - minBandIndex
 
-  const label = frameLabel(bandTime, bandIndex === minBandIndex)
+  // The frame under a hovering mouse, and the track's width then: while
+  // set, the tooltip slides from the thumb to that frame and names it, so
+  // you can read any time without scrubbing to it. Not while a button is
+  // down (dragging moves the thumb itself) or for touch, which can't hover.
+  const [hover, setHover] = React.useState<{
+    index: number
+    width: number
+  } | null>(null)
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (e.pointerType === 'touch' || e.buttons !== 0 || span <= 0) {
+      setHover(null)
+      return
+    }
+    const rect = e.currentTarget.getBoundingClientRect()
+    // Frames sit between the thumb's centre at either end (6px in).
+    const usable = rect.width - 12
+    const f = Math.min(1, Math.max(0, (e.clientX - rect.left - 6) / usable))
+    const index = minBandIndex + Math.round(f * span)
+    setHover((h) =>
+      h && h.index === index && h.width === rect.width
+        ? h
+        : { index, width: rect.width }
+    )
+  }
+
+  const label = frameLabel(hover ? (bandTimes[hover.index] ?? '') : bandTime)
+  const thumbLabel = frameLabel(bandTime)
 
   // Thumb position along the track as a 0–1 fraction. The thumb is edge-aligned
   // and 12px wide, so its center sits +6px in at 0% and −6px in at 100%;
   // trackLeft() folds that in for everything placed along the track.
-  const span = maxIndex - minBandIndex
   const fraction = span > 0 ? (bandIndex - minBandIndex) / span : 0
   // Day segments of the track: Now → first midnight → … → last frame.
   const bounds = [0, ...midnightFractions(bandTimes, minBandIndex, maxIndex), 1]
@@ -108,6 +134,11 @@ export function WindTimeline({
     .slice(0, -1)
     .map((start, i) => ({ start, end: bounds[i + 1] }))
     .filter(({ start, end }) => end > start)
+  // How far the tooltip slides from the thumb to the hovered frame (px).
+  const tooltipShift =
+    hover && span > 0
+      ? ((hover.index - minBandIndex) / span - fraction) * (hover.width - 12)
+      : 0
 
   return (
     <div className="flex w-full max-w-3xl items-center gap-2">
@@ -136,7 +167,16 @@ export function WindTimeline({
           }}
           className="w-full"
         >
-          <SliderPrimitive.Control className="relative flex w-full touch-none items-center select-none">
+          {/* The track is 4px tall: vertical padding (cancelled by negative
+              margins, so layout is unchanged) makes the whole height of
+              the bar's row hover and scrub it. Only vertical: base-ui maps
+              the pointer's x across the Control's full width. */}
+          <SliderPrimitive.Control
+            className="relative -my-4 flex w-full touch-none items-center py-4 select-none"
+            onPointerMove={onPointerMove}
+            onPointerLeave={() => setHover(null)}
+            onPointerDown={() => setHover(null)}
+          >
             {/* One segment per day, a small gap at each midnight. The part
                 before the thumb fills, as shadcn's range indicator does. */}
             <SliderPrimitive.Track className="relative h-1 w-full select-none">
@@ -170,7 +210,7 @@ export function WindTimeline({
             </SliderPrimitive.Track>
             <SliderPrimitive.Thumb
               aria-label={`${layerLabel} forecast time`}
-              getAriaValueText={() => label}
+              getAriaValueText={() => thumbLabel}
               className="relative block size-3 shrink-0 rounded-full border border-ring bg-white ring-ring/50 transition-[color,box-shadow] select-none after:absolute after:-inset-2 hover:ring-3 focus-visible:ring-3 focus-visible:outline-hidden active:ring-3"
             >
               {/* Selected frame as a tooltip, a child of the thumb so it's
@@ -179,10 +219,20 @@ export function WindTimeline({
                   overhangs the bar, above it (the bar sits near the bottom
                   of the map). 9px = an 8px gap + the thumb's 1px border, which
                   children sit inside. The arrow matches the app tooltip
-                  (size-2.5 rotate-45 bg-foreground). */}
+                  (size-2.5 rotate-45 bg-foreground). On hover it slides
+                  along to the frame under the mouse (tooltipShift); only
+                  then, so a click or mouse-out snaps it back with the
+                  thumb instead of trailing behind it. */}
               <span
                 aria-hidden
-                className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-[9px] -translate-x-1/2 rounded-md bg-foreground px-2 py-1 text-2xs font-medium whitespace-nowrap text-background tabular-nums"
+                className={cn(
+                  'pointer-events-none absolute bottom-full left-1/2 z-10 mb-[9px] rounded-md bg-foreground px-2 py-1 text-2xs font-medium whitespace-nowrap text-background tabular-nums',
+                  hover &&
+                    'transition-transform duration-150 ease-out motion-reduce:transition-none'
+                )}
+                style={{
+                  transform: `translateX(calc(-50% + ${tooltipShift}px))`,
+                }}
               >
                 <span className="absolute bottom-1 left-1/2 size-2.5 -translate-x-1/2 translate-y-[calc(50%+2px)] rotate-45 rounded-[2px] bg-foreground" />
                 {label}

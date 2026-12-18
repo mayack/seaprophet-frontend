@@ -333,6 +333,9 @@ export class ParticleEngine {
   private prevFrame: Uint8Array | null = null
   private blendStart = 0
   private blendDuration = 0
+  // Seconds of advection per animation frame, as of the last frame drawn
+  // (retraceTails steps back by it).
+  private lastDt = 0
   private particles: Particle[] = []
   private raf = 0
   private paused = false
@@ -450,8 +453,16 @@ export class ParticleEngine {
     this.seed()
   }
 
+  /**
+   * Show a frame. With `transitionMs`, the flow morphs from the current one
+   * over that time (playback). Without, it switches at once (a pick on the
+   * timeline): every streak's tail is retraced through the new frame, so
+   * the streaks point the new way straight away instead of bending round
+   * over their lifetimes.
+   */
   setFrame(frame: Uint8Array, transitionMs = 0): void {
-    if (transitionMs > 0 && this.frame && this.frame !== frame) {
+    const changed = this.frame !== null && this.frame !== frame
+    if (transitionMs > 0 && changed) {
       this.prevFrame = this.frame
       this.blendStart = performance.now()
       this.blendDuration = transitionMs
@@ -459,6 +470,56 @@ export class ParticleEngine {
       this.prevFrame = null
     }
     this.frame = frame
+    if (transitionMs <= 0 && changed) this.retraceTails()
+  }
+
+  /**
+   * Rebuild each streak's tail as the path that leads to where it is now
+   * in the current frame: step back from the particle, TRAIL_STEP frames
+   * per tail point, as advance() would have stepped forward. A tail stops
+   * short where the field has no data or is too slow to trace.
+   */
+  private retraceTails(): void {
+    const field = this.field
+    if (!field || !this.frame || this.style.shape !== 'streak') return
+    const dt = this.lastDt
+    if (dt <= 0) return
+    const contrast = this.style.speedContrast ?? 1
+    for (const p of this.particles) {
+      if (p.count === 0) continue
+      let lon = p.lon
+      let lat = p.lat
+      let built = 0
+      // Newest point first, at the particle itself.
+      p.head = TRAIL_POINTS - 1
+      for (let k = 0; k < p.count; k++) {
+        if (k > 0) {
+          let ok = true
+          for (let f = 0; f < TRAIL_STEP && ok; f++) {
+            const s = field.sample(this.frame, lon, lat)
+            const speed = s ? Math.hypot(s.u, s.v) : 0
+            if (!s || speed < field.minSpeed) {
+              ok = false
+              break
+            }
+            const step =
+              contrast === 1 ? dt : dt * Math.pow(speed / 8, contrast - 1)
+            const latRad = (lat * Math.PI) / 180
+            lat -= (s.v * step) / 111320
+            lon -= (s.u * step) / (111320 * Math.max(0.1, Math.cos(latRad)))
+            lat = Math.max(-89.9, Math.min(89.9, lat))
+          }
+          if (!ok) break
+        }
+        const i = p.head - k
+        p.tLon[i] = lon
+        p.tLat[i] = lat
+        built++
+      }
+      p.count = built
+      // Force the new points to be projected when next drawn.
+      p.epoch = -1
+    }
   }
 
   /**
@@ -784,6 +845,7 @@ export class ParticleEngine {
         look.speed *
         metersPerPixel) /
       8
+    this.lastDt = dt
 
     const target = this.particleTarget()
     if (this.particles.length > target) this.particles.length = target

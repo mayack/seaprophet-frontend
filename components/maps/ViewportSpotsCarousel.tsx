@@ -18,8 +18,9 @@ interface ViewportSpotsCarouselProps {
   /** True until conditions first load: cards show skeletons. */
   conditionsLoading?: boolean
   units?: UserUnits
-  /** Reports the strip's height (px; 0 while it renders nothing). */
-  onHeightChange?: (px: number) => void
+  /** Reports how far the cards' top edges are above the strip's bottom
+   *  (px; 0 while it renders nothing). */
+  onCardsHeightChange?: (px: number) => void
 }
 
 export function ViewportSpotsCarousel({
@@ -29,26 +30,34 @@ export function ViewportSpotsCarousel({
   conditions,
   conditionsLoading = false,
   units,
-  onHeightChange,
+  onCardsHeightChange,
 }: ViewportSpotsCarouselProps): React.JSX.Element | null {
   const rootRef = useRef<HTMLDivElement>(null)
+  const cardsRef = useRef<HTMLDivElement>(null)
   const hasSpots = spots.length > 0
 
-  // Let the map stack things above the strip (the layers bar).
+  // Let the map stack things above the cards (the layers bar), measured to
+  // the cards themselves rather than the strip, so the gap above them is
+  // the same with or without the arrows' row (sm up only).
   useEffect(() => {
-    if (!onHeightChange) return undefined
+    if (!onCardsHeightChange) return undefined
     const root = rootRef.current
-    if (!root) {
-      onHeightChange(0)
+    const cards = cardsRef.current
+    if (!root || !cards) {
+      onCardsHeightChange(0)
       return undefined
     }
-    const observer = new ResizeObserver(() => onHeightChange(root.offsetHeight))
+    const observer = new ResizeObserver(() =>
+      onCardsHeightChange(
+        root.getBoundingClientRect().bottom - cards.getBoundingClientRect().top
+      )
+    )
     observer.observe(root)
     return (): void => {
       observer.disconnect()
-      onHeightChange(0)
+      onCardsHeightChange(0)
     }
-  }, [onHeightChange, hasSpots])
+  }, [onCardsHeightChange, hasSpots])
 
   const [emblaRef, emblaApi] = useEmblaCarousel({
     align: 'start',
@@ -136,7 +145,7 @@ export function ViewportSpotsCarousel({
         </div>
       </div>
       <div className="embla overflow-hidden px-4 pt-3 pb-2" ref={emblaRef}>
-        <div className="embla__container flex gap-2 pb-2">
+        <div ref={cardsRef} className="embla__container flex gap-2 pb-2">
           {spots.map((spot) => (
             <div
               key={spot.id}

@@ -29,3 +29,26 @@ export function nowFrameIndex(
   }
   return idx
 }
+
+/**
+ * Index of the frame nearest to `time` from `minIndex` on (the earlier one
+ * on a tie), for landing on the same moment in a layer with other frame
+ * times (wind is 3-hourly, swell 6-hourly).
+ */
+export function nearestFrameIndex(
+  times: string[],
+  time: string,
+  minIndex: number
+): number {
+  const target = new Date(`${time}:00Z`).getTime()
+  let best = minIndex
+  let bestGap = Infinity
+  for (let i = minIndex; i < times.length; i++) {
+    const gap = Math.abs(new Date(`${times[i]}:00Z`).getTime() - target)
+    if (gap < bestGap) {
+      best = i
+      bestGap = gap
+    }
+  }
+  return best
+}

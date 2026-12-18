@@ -21,6 +21,7 @@ import { useSpotPanel } from '@/contexts/SpotPanelContext'
 import { useTopBar } from '@/contexts/TopBarContext'
 import { useUser } from '@/contexts/UserContext'
 import { useBreakpoint } from '@/hooks/useBreakpoint'
+import { SPOT_PANEL } from '@/constants/spotPanel'
 import { useMapInitialCenter } from '@/hooks/useMapInitialCenter'
 import { useMapSpots } from '@/hooks/useMapSpots'
 import {
@@ -52,7 +53,12 @@ export function MapNavigator(): React.JSX.Element {
   const { openSpot, isSpotOpen } = useSpotNavigation()
   const { userData } = useUser()
   const { isEditing, cancelEdit } = useHomeSpot()
-  const { isSpotPanelDesktop: isDesktop } = useBreakpoint()
+  const { isSpotPanelDesktop: isDesktop, width: viewportWidth } =
+    useBreakpoint()
+  // Below sm the cards have no arrows (dragged instead): tighter gaps.
+  const isCompact =
+    viewportWidth > 0 && viewportWidth < SPOT_PANEL.breakpoints.sm
+  const barGapPx = isCompact ? LAYOUT.compactGapPx : LAYOUT.barAboveCardsGapPx
   const pathname = usePathname()
   const directSpotId = getSpotIdFromRoute(pathname)
   const isDirectSpotLink = directSpotId !== null
@@ -148,21 +154,21 @@ export function MapNavigator(): React.JSX.Element {
 
   // Just above whatever covers the bottom of the map — the spot cards, or
   // the spot sheet while a spot is open: where the layers bar sits.
-  const [carouselHeight, setCarouselHeight] = useState(0)
+  const [cardsHeight, setCardsHeight] = useState(0)
   // The desktop spot panel is open: the bar sits beside it, at the bottom
   // (the cards under it are hidden).
   const besidePanel = isDesktop && isSpotOpen
   // Until the sheet reports its height (just after a spot opens, or as it
   // closes), stay on the cards' height rather than dropping to 0 — so the bar
   // moves once, from the cards to the sheet, instead of dipping in between.
-  // The cards' strip pads the cards' tops by a gap already (pt-3), so over
-  // the cards that padding is the gap.
+  // The same gap above the cards and the sheet, with the cards' arrows
+  // (sm up) inside it.
   const layersBarBottomPx = besidePanel
     ? LAYOUT.edgePx
     : isSpotOpen && mobileBottomInset !== null
-      ? mobileBottomInset + LAYOUT.topBarGapPx
-      : carouselHeight > 0
-        ? carouselHeight
+      ? mobileBottomInset + barGapPx
+      : cardsHeight > 0
+        ? cardsHeight + barGapPx
         : LAYOUT.topBarGapPx
   // Reference point for spot-card distances: the live GPS fix when we have it,
   // otherwise the home spot — so distances still show with location disabled.
@@ -285,7 +291,7 @@ export function MapNavigator(): React.JSX.Element {
             spots={visibleSpots}
             visible={!isSpotOpen}
             onSelectSpot={handleSpotClick}
-            onHeightChange={setCarouselHeight}
+            onCardsHeightChange={setCardsHeight}
             conditions={nowConditions}
             conditionsLoading={!nowConditionsLoaded}
             units={cardUnits}

@@ -148,6 +148,15 @@ export const CONFIG = {
       zoom: 11,
       minZoom: 4,
     } satisfies MapDefaults,
+    // The spot cards under the map: the spots in view, topped up with the
+    // nearest ones outside it (to the map's centre) to at least minCards,
+    // the most a row holds on the widest screens, so the row stays full.
+    // Only spots within fillRadiusKm of the centre top it up, so the open
+    // ocean doesn't fill it from another continent.
+    spotCards: {
+      minCards: 7,
+      fillRadiusKm: 300,
+    },
     location: {
       maxRetries: 3,
       retryDelays: [3000, 3000, 3000], // ms - equal delays for consistent retry timing

@@ -12,4 +12,11 @@ export const LAYOUT = {
   topBarPx: 40,
   /** Gap between the bar and what it sits next to (px). */
   topBarGapPx: 12,
+  /** Gap between the bar and the spot cards or open spot sheet below it
+   *  (px). From sm up the cards' arrows sit in it, flush under the bar. */
+  barAboveCardsGapPx: 36,
+  /** Below sm (no arrows over the cards; they're dragged instead), the
+   *  gap above is this instead: the cards' own inset from the screen's
+   *  edge (px-4), so the stack reads evenly spaced. */
+  compactGapPx: 16,
 } as const
