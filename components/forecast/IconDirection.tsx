@@ -29,8 +29,8 @@ const directions = [
 const sizes = {
   small: 'size-2.5',
   // Between small and medium — the compact spot-card wind bubble (size-4)
-  // wants a slightly larger arrow than `small` without medium's crowding.
-  smallPlus: 'size-3',
+  // wants a slightly larger arrow than `small`, with room round it.
+  smallPlus: 'size-2.75',
   medium: 'size-3.5',
   large: 'size-4',
 } as const
