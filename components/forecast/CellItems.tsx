@@ -130,7 +130,7 @@ export function WindRatingBubble({
     <div
       className={cn(
         'flex shrink-0 items-center justify-center rounded-full',
-        size === 'sm' ? 'size-4' : 'size-5',
+        size === 'sm' ? 'size-3.5' : 'size-5',
         WIND_RATING_BACKGROUNDS[safeRating],
         className
       )}

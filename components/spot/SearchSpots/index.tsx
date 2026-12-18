@@ -99,7 +99,13 @@ function SpotSearchCommand({
         onSelect={() => onSelect(row.item)}
       >
         {row.item.name}
-        {row.item.webcam && <Video className="size-3.5" strokeWidth={1.75} />}
+        {row.item.webcam && (
+          // Muted, 6px from the name, as on the spot card (the row gap is 8px).
+          <Video
+            className="-ml-0.5 size-3.5 text-muted-foreground"
+            strokeWidth={1.75}
+          />
+        )}
       </CommandItem>
     )
   }
