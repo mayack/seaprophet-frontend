@@ -5,11 +5,7 @@ import type { SpotSummary } from '@/api/sargo/interfaces/spot'
 import type { UserUnits } from '@/api/sargo/interfaces/user'
 import { WindRatingBubble } from '@/components/forecast/CellItems'
 import { formatValueWithUnitSeparated } from '@/lib/units'
-import {
-  Item,
-  ItemContent,
-  ItemTitle,
-} from '@/components/ui/item'
+import { Item, ItemContent, ItemTitle } from '@/components/ui/item'
 import { cn } from '@/lib/utils'
 import { formatDistance } from '@/utils/location'
 import { Video } from 'lucide-react'
@@ -111,14 +107,15 @@ export function SpotSummaryCard({
         {/* Title + webcam icon share the row: the title needs min-w-0 INSIDE
             the flex row (flex items default to min-width:auto and refuse to
             shrink below their content, which would push the icon out instead
-            of truncating the name). Icon is shrink-0 so long names ellipsize
+            of truncating the name). Icon follows the name directly (no
+            flex-1 on the title) and is shrink-0 so long names ellipsize
             against it. */}
-        <div className="flex w-full min-w-0 items-center gap-2">
-          <ItemTitle className="block min-w-0 flex-1 truncate whitespace-nowrap [-webkit-line-clamp:unset]">
+        <div className="flex w-full min-w-0 items-center gap-1.5">
+          <ItemTitle className="block min-w-0 truncate whitespace-nowrap [-webkit-line-clamp:unset]">
             {spot.name}
           </ItemTitle>
           {spot.webcam && (
-            <Video className="size-3.5 shrink-0" strokeWidth={1.5} />
+            <Video className="size-3.5 shrink-0" strokeWidth={1.75} />
           )}
         </div>
         {(spot.distance !== undefined ||

@@ -107,8 +107,8 @@ export function FavoritesMenu(): React.JSX.Element {
         value={`${row.item.id}-${row.item.name}`}
         onSelect={() => handleSelect(row.item)}
       >
-        {row.item.webcam && <Video strokeWidth={1.5} />}
         {row.item.name}
+        {row.item.webcam && <Video className="size-3.5" strokeWidth={1.75} />}
         {/* One trailing shortcut slot: CommandItem appends a hidden ml-auto
             check icon unless a shortcut is present, which would otherwise
             split the free space and strand the X mid-row. */}

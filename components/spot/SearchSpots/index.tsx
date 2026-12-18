@@ -13,7 +13,6 @@ import {
   CommandGroup,
   CommandItem,
   CommandList,
-  CommandShortcut,
 } from '@/components/ui/command'
 import { Kbd, KbdGroup } from '@/components/ui/kbd'
 import {
@@ -100,11 +99,7 @@ function SpotSearchCommand({
         onSelect={() => onSelect(row.item)}
       >
         {row.item.name}
-        {row.item.webcam && (
-          <CommandShortcut className="flex items-center tracking-normal">
-            <Video strokeWidth={1.5} />
-          </CommandShortcut>
-        )}
+        {row.item.webcam && <Video className="size-3.5" strokeWidth={1.75} />}
       </CommandItem>
     )
   }
