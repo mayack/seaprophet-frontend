@@ -7,7 +7,6 @@ import { useUser } from '@/contexts/UserContext'
 import { isDevModeActive } from '@/lib/userSettings'
 import { cn } from '@/lib/utils'
 import { AccountSettings } from './AccountSettings'
-import { AppVersion } from './AppVersion'
 import { CameraSettings } from './CameraSettings'
 import { GeneralSettings } from './GeneralSettings'
 import { SETTINGS_TAB_FOCUS } from './tabFocus'
@@ -63,8 +62,6 @@ export function SettingsForm(): React.JSX.Element {
             </Button>
           ))}
         </nav>
-        {/* From sm up: at the foot of the sidebar, under the tabs. */}
-        <AppVersion className="mt-auto hidden sm:flex" />
       </aside>
 
       <div className="grid min-h-0 flex-1 overflow-y-auto p-5 sm:p-6 sm:pt-14">

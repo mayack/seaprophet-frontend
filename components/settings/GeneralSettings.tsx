@@ -37,7 +37,6 @@ import {
 import { cn } from '@/lib/utils'
 import type { DirectionsApp } from '@/api/sargo/interfaces/user'
 import type { MapStyleMode } from '@/types/map'
-import { AppVersion } from './AppVersion'
 import { SETTINGS_TAB_FOCUS } from './tabFocus'
 
 const DIRECTIONS_OPTIONS = [
@@ -279,9 +278,6 @@ export function GeneralSettings(): React.JSX.Element {
           </Field>
         </>
       )}
-
-      {/* Phones: the sidebar is a tab strip, so it goes here. */}
-      <AppVersion className="justify-center pt-4 sm:hidden" />
     </FieldGroup>
   )
 }
