@@ -196,8 +196,15 @@ interface Geometry {
   origin: [number, number]
   // Indices [0, coarseCount) are the coarse stand-ins.
   coarseCount: number
+  // Built when every detailed tile in view had loaded.
+  complete: boolean
   // Where the detailed shapes are.
   box: Box
+}
+
+/** Every detailed sea tile the view needs has loaded. */
+function seaLoaded(map: mapboxgl.Map): boolean {
+  return !map.getSource(SEA_SOURCE) || map.isSourceLoaded(SEA_SOURCE)
 }
 
 /** Mercator box around the tiles the features came from. */
@@ -247,23 +254,21 @@ function waterGeometry(map: mapboxgl.Map): Geometry {
       else if (g.type === 'MultiPolygon') g.coordinates.forEach(addPolygon)
     }
   }
-  // The coarse shapes stand in only while detailed tiles load, and only
-  // outside the tiles that have: within a loaded tile the detailed shapes
-  // are the whole truth, land included (a coarse outline there coloured a
-  // town). Once the view's tiles are all in, they go.
+  // The coarse shapes stand in, outside the loaded detailed tiles, only
+  // while tiles load (decided per frame, in draw): within a loaded tile the
+  // detailed shapes are the whole truth, land included (a coarse outline
+  // there coloured a town).
   const detailed = query(SEA_SOURCE)
-  let box = NO_BOX
-  if (!map.getSource(SEA_SOURCE) || !map.isSourceLoaded(SEA_SOURCE)) {
-    addAll(query(SEA_COARSE_SOURCE))
-    if (detailed.length) box = tileBounds(detailed)
-  }
+  addAll(query(SEA_COARSE_SOURCE))
   const coarseCount = indices.length
+  const box = detailed.length ? tileBounds(detailed) : NO_BOX
   addAll(detailed)
   return {
     vertices: new Float32Array(vertices),
     indices: new Uint32Array(indices),
     origin,
     coarseCount,
+    complete: seaLoaded(map),
     box,
   }
 }
@@ -274,6 +279,7 @@ const WORLD: Geometry = {
   indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
   origin: [0, 0],
   coarseCount: 0,
+  complete: true,
   box: NO_BOX,
 }
 
@@ -399,6 +405,7 @@ class GpuFill implements mapboxgl.CustomLayerInterface {
     if (this.clipToWater) {
       map.on('sourcedata', this.onSourceData)
       map.on('moveend', this.scheduleRebuild)
+      map.on('idle', this.onIdle)
       this.scheduleRebuild()
     }
   }
@@ -406,6 +413,7 @@ class GpuFill implements mapboxgl.CustomLayerInterface {
   onRemove(map: mapboxgl.Map, gl: WebGL2RenderingContext): void {
     map.off('sourcedata', this.onSourceData)
     map.off('moveend', this.scheduleRebuild)
+    map.off('idle', this.onIdle)
     if (this.rebuildTimer) clearTimeout(this.rebuildTimer)
     if (this.program) gl.deleteProgram(this.program)
     if (this.vao) gl.deleteVertexArray(this.vao)
@@ -421,6 +429,12 @@ class GpuFill implements mapboxgl.CustomLayerInterface {
     this.maskFbo = null
     this.maskSize = [0, 0]
     this.map = null
+  }
+
+  // Everything has loaded, but the shapes were last built before it had:
+  // rebuild, so the stand-ins can go.
+  private onIdle = (): void => {
+    if (this.geometry && !this.geometry.complete) this.scheduleRebuild()
   }
 
   private onSourceData = (e: mapboxgl.MapSourceDataEvent): void => {
@@ -586,11 +600,15 @@ class GpuFill implements mapboxgl.CustomLayerInterface {
     const first = bounds ? Math.floor(mercX(bounds.getWest())) : 0
     const last = bounds ? Math.floor(mercX(bounds.getEast())) : 0
     const total = geometry.indices.length
+    // Checked each frame, as a zoom-out shows new sea before any tile
+    // event says so; and kept until the shapes are rebuilt from the loaded
+    // tiles, or the newly loaded sea would show nothing for a moment.
+    const standIn = !geometry.complete || !seaLoaded(map)
     for (let copy = first; copy <= last; copy++) {
       const translate = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ox + copy, oy, 0, 1]
       gl.uniformMatrix4fv(this.loc.u_matrix, false, multiply(matrix, translate))
       // The coarse stand-ins outside the detailed area, then the detailed.
-      if (geometry.coarseCount) {
+      if (geometry.coarseCount && standIn) {
         gl.uniform4f(this.loc.u_box, ...geometry.box)
         gl.drawElements(gl.TRIANGLES, geometry.coarseCount, gl.UNSIGNED_INT, 0)
       }
