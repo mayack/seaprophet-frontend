@@ -1,5 +1,5 @@
 import { ApiRequestConfig, ApiRequestOptions } from '@/types/api'
-import { createError, getErrorMessage } from '@/utils/error'
+import { AppError, getErrorMessage, isAppError } from '@/utils/error'
 
 export abstract class BaseApiClient {
   protected config: ApiRequestConfig
@@ -44,7 +44,7 @@ export abstract class BaseApiClient {
           isLoginAuthFailure
         // 404 gets its own tag so callers can tell "this doesn't exist" from
         // "the backend is having a bad moment" (only the latter is retryable).
-        throw createError(
+        throw new AppError(
           message,
           isAuthStatus
             ? 'auth'
@@ -58,14 +58,11 @@ export abstract class BaseApiClient {
     } catch (error) {
       // Re-throw our own tagged errors; wrap everything else (fetch rejects
       // with TypeError on connectivity failures, json() with SyntaxError) as
-      // 'network' so consumers switching on error.name can route the message.
-      if (
-        error instanceof Error &&
-        ['auth', 'network', 'not_found', 'validation'].includes(error.name)
-      ) {
+      // 'network', so callers can tell them apart with isAppError.
+      if (isAppError(error)) {
         throw error
       }
-      throw createError(getErrorMessage(error), 'network')
+      throw new AppError(getErrorMessage(error), 'network')
     }
   }
 

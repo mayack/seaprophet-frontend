@@ -1,3 +1,5 @@
+import 'server-only'
+
 // Server-only (called by the /api/webcam-url route), not a Server Action:
 // extractions can take seconds, and Server Actions are dispatched one at a time
 // by the client, so they used to hold up every other request on the page.

@@ -1,9 +1,12 @@
+import 'server-only'
+
 import { cookies } from 'next/headers'
 import { CONFIG } from '@/constants/config'
 import { normalizeUserSettings } from '@/lib/userSettings'
 import { sargoClient } from './client'
 import { readSargoOptions, writeSargoOptions } from './cookies'
 import type { User } from './interfaces/user'
+import { isAppError } from '@/utils/error'
 
 // Server-only helper, deliberately NOT in a 'use server' file: every export of
 // one becomes a Server Action any browser can call directly.
@@ -49,7 +52,7 @@ export async function getCurrentUser(): Promise<User | null> {
 
     return userData
   } catch (error) {
-    const isAuthError = error instanceof Error && error.name === 'auth'
+    const isAuthError = isAppError(error, 'auth')
     if (isAuthError) return null
 
     console.error('Sargo unreachable and no cookie cache:', error)

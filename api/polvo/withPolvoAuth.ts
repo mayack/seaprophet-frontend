@@ -1,4 +1,7 @@
+import 'server-only'
+
 import { getPolvoToken, fetchPolvoToken, clearPolvoTokenCache } from './token'
+import { isAppError } from '@/utils/error'
 
 /**
  * Run a Polvo API call with the cached token, retrying once with a fresh token
@@ -16,7 +19,7 @@ export async function withPolvoAuth<T>(
   try {
     return await call(token)
   } catch (error) {
-    if (error instanceof Error && error.name === 'auth') {
+    if (isAppError(error, 'auth')) {
       await clearPolvoTokenCache()
       const freshToken = await fetchPolvoToken()
       if (freshToken) {

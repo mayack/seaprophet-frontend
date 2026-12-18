@@ -1,6 +1,8 @@
+import 'server-only'
+
 import { BaseApiClient } from '@/lib/baseApiClient'
 import { CONFIG } from '@/constants/config'
-import { createError } from '@/utils/error'
+import { AppError } from '@/utils/error'
 import { cookies } from 'next/headers'
 import { User, UserAuthResponse, UserSettings } from './interfaces/user'
 import type { Spot } from './interfaces/spot'
@@ -35,7 +37,7 @@ export class SargoClient extends BaseApiClient {
     // access would mask the auth bug. Fail fast here so callers see an
     // explicit auth error.
     if (!sargoToken || typeof sargoToken !== 'string') {
-      throw createError('Missing auth token', 'auth')
+      throw new AppError('Missing auth token', 'auth')
     }
 
     return { ...headers, Authorization: `Bearer ${sargoToken}` }
@@ -188,7 +190,7 @@ export class SargoClient extends BaseApiClient {
     })
 
     if (!response?.data?.id) {
-      throw createError('Invalid cam observer response', 'unknown')
+      throw new AppError('Invalid cam observer response', 'unknown')
     }
 
     return response.data

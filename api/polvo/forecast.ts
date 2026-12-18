@@ -1,3 +1,5 @@
+import 'server-only'
+
 import { unstable_cache } from 'next/cache'
 import { getErrorMessage } from '@/utils/error'
 import { polvoClient } from './client'

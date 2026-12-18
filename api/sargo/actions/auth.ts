@@ -7,6 +7,7 @@ import { CONFIG } from '@/constants/config'
 import { writeSargoOptions } from '../cookies'
 import { getStringField } from '@/lib/formData'
 import type { UserAuthResponse } from '../interfaces/user'
+import { isAppError } from '@/utils/error'
 
 export type SignInState = { error?: string; success?: boolean } | null
 
@@ -53,10 +54,10 @@ export async function signIn(
     return { success: true }
   } catch (error) {
     console.error('SignIn Error:', error)
-    if (error instanceof Error && error.name === 'auth') {
+    if (isAppError(error, 'auth')) {
       return { error: 'Incorrect email/username or password.' }
     }
-    if (error instanceof Error && error.name === 'network') {
+    if (isAppError(error, 'network')) {
       return { error: 'Check your connection and try again.' }
     }
     return { error: 'Sign-in failed. Please try again.' }

@@ -1,7 +1,9 @@
+import 'server-only'
+
 import { sargoClient } from './client'
 import type { Spot, SpotSummary } from './interfaces/spot'
 import { spotToSummary } from '@/lib/spotSummary'
-import { getErrorMessage } from '@/utils/error'
+import { getErrorMessage, isAppError } from '@/utils/error'
 
 /**
  * Server-side spot reads, shared by the /spot/[id] page and the app's GET
@@ -30,7 +32,7 @@ export async function lookupSpot(id: number): Promise<SpotLookup> {
     if (!spot) return { status: 'not-found' }
     return { status: 'loaded', spot }
   } catch (error) {
-    if (error instanceof Error && error.name === 'not_found') {
+    if (isAppError(error, 'not_found')) {
       return { status: 'not-found' }
     }
     console.error('lookupSpot error:', error)

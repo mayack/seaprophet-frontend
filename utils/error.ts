@@ -1,15 +1,27 @@
-// Simple error types for the most common cases
-export type ErrorType =
+/** What went wrong, for callers that react differently to each. */
+export type ErrorKind =
   'auth' | 'network' | 'not_found' | 'validation' | 'unknown'
 
-// Simple error creator for consistent error responses
-export function createError(
-  message: string,
-  type: ErrorType = 'unknown'
-): Error {
-  const error = new Error(message)
-  error.name = type
-  return error
+/** An error our API clients raise on purpose, tagged with its kind. */
+export class AppError extends Error {
+  override readonly name = 'AppError'
+
+  constructor(
+    message: string,
+    readonly kind: ErrorKind = 'unknown'
+  ) {
+    super(message)
+  }
+}
+
+/** Whether `error` is one of ours, of this kind if one is given. */
+export function isAppError(
+  error: unknown,
+  kind?: ErrorKind
+): error is AppError {
+  return (
+    error instanceof AppError && (kind === undefined || error.kind === kind)
+  )
 }
 
 // Helper to extract meaningful error messages

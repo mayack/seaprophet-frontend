@@ -19,15 +19,16 @@ import {
   writeSargoOptions,
 } from '../cookies'
 import { getStringField } from '@/lib/formData'
+import { isAppError } from '@/utils/error'
 
 function formActionError(
   error: unknown,
   messages: { auth: string; network: string; fallback: string }
 ): { error: string } {
-  if (error instanceof Error && error.name === 'auth') {
+  if (isAppError(error, 'auth')) {
     return { error: messages.auth }
   }
-  if (error instanceof Error && error.name === 'network') {
+  if (isAppError(error, 'network')) {
     return { error: messages.network }
   }
   return { error: messages.fallback }

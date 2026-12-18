@@ -1,6 +1,8 @@
+import 'server-only'
+
 import { BaseApiClient } from '@/lib/baseApiClient'
 import { CONFIG } from '@/constants/config'
-import { createError, getErrorMessage } from '@/utils/error'
+import { AppError, getErrorMessage, isAppError } from '@/utils/error'
 import { ForecastParams, ForecastResponse } from './interfaces/forecast'
 import { NowConditions, NowConditionsParams } from './interfaces/now'
 import { CamHealthState } from './interfaces/camHealth'
@@ -37,7 +39,7 @@ export class PolvoClient extends BaseApiClient {
       // only env var (no NEXT_PUBLIC_), so it never reaches the browser.
       const serviceApiKey = process.env.POLVO_SERVICE_API_KEY
       if (!serviceApiKey) {
-        throw createError('POLVO_SERVICE_API_KEY is not configured', 'auth')
+        throw new AppError('POLVO_SERVICE_API_KEY is not configured', 'auth')
       }
       const data = await this.fetch<PolvoAuthResponse>(
         CONFIG.api.endpoints.polvo.auth.token,
@@ -56,16 +58,16 @@ export class PolvoClient extends BaseApiClient {
       )
 
       if (!data?.data?.token) {
-        throw createError('Polvo auth response missing token', 'auth')
+        throw new AppError('Polvo auth response missing token', 'auth')
       }
 
       return data.data.token
     } catch (error) {
       // Preserve auth-tag for retry logic at call sites.
-      if (error instanceof Error && error.name === 'auth') {
+      if (isAppError(error, 'auth')) {
         throw error
       }
-      throw createError(
+      throw new AppError(
         `Failed to obtain auth token: ${getErrorMessage(error)}`,
         'auth'
       )
@@ -122,7 +124,7 @@ export class PolvoClient extends BaseApiClient {
       longitude < -180 ||
       longitude > 180
     ) {
-      throw createError('Invalid coordinates provided', 'validation')
+      throw new AppError('Invalid coordinates provided', 'validation')
     }
 
     const queryObject: Record<string, string> = Object.entries({
@@ -176,10 +178,10 @@ export class PolvoClient extends BaseApiClient {
         _meta: data._meta,
       } as ForecastResponse
     } catch (error) {
-      if (error instanceof Error && error.name === 'auth') {
+      if (isAppError(error, 'auth')) {
         throw error // Re-throw auth errors for retry logic
       }
-      throw createError(
+      throw new AppError(
         `Failed to fetch forecast: ${getErrorMessage(error)}`,
         'network'
       )
@@ -200,7 +202,7 @@ export class PolvoClient extends BaseApiClient {
     viewerIp?: string
   ): Promise<string> {
     if (!websiteUrl) {
-      throw createError('Website URL is required', 'validation')
+      throw new AppError('Website URL is required', 'validation')
     }
 
     const queryObject: Record<string, string> = {
@@ -238,7 +240,7 @@ export class PolvoClient extends BaseApiClient {
       })
 
       if (!data?.data?.m3u8Url) {
-        throw createError(
+        throw new AppError(
           'No m3u8 URL returned from webcam extraction',
           'network'
         )
@@ -246,10 +248,10 @@ export class PolvoClient extends BaseApiClient {
 
       return data.data.m3u8Url
     } catch (error) {
-      if (error instanceof Error && error.name === 'auth') {
+      if (isAppError(error, 'auth')) {
         throw error // Re-throw auth errors for retry logic
       }
-      throw createError(
+      throw new AppError(
         `Failed to extract webcam URL: ${getErrorMessage(error)}`,
         'network'
       )
