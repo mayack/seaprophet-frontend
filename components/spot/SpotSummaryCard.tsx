@@ -8,7 +8,6 @@ import { formatValueWithUnitSeparated } from '@/lib/units'
 import {
   Item,
   ItemContent,
-  ItemDescription,
   ItemTitle,
 } from '@/components/ui/item'
 import { cn } from '@/lib/utils'
@@ -16,12 +15,13 @@ import { formatDistance } from '@/utils/location'
 import { Video } from 'lucide-react'
 import React from 'react'
 
-/** Current-conditions row for the map cards, composed from the SAME
- *  components the spot forecast table uses (SurfItem + WindItem from
- *  CellItems) so the two can never drift visually. Null fields (cold
+/** Current-conditions group for the map cards, composed from the SAME
+ *  components the spot forecast table uses (CellItems) so the two can never
+ *  drift visually. Sits right-aligned on the distance line, so the card is
+ *  two lines: name, then distance … swell period wind. Null fields (cold
  *  forecast cache) render as an em dash; the 5-min summary refresh fills
  *  them in — never refetched harder client-side. */
-function NowConditionsRow({
+function NowConditionsGroup({
   conditions,
   units,
 }: {
@@ -37,25 +37,21 @@ function NowConditionsRow({
     c.windRating !== null
 
   if (!hasSurf && !hasWind) {
-    return (
-      <ItemDescription className="flex items-center gap-2 text-xs">
-        <span>—</span>
-      </ItemDescription>
-    )
+    return <span className="shrink-0 text-muted-foreground">—</span>
   }
 
   return (
-    <div className="mt-1 flex w-full min-w-0 items-center gap-2 text-xs">
+    <div className="flex shrink-0 items-center gap-2 text-foreground">
       {hasSurf ? (
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+        <>
           {formatValueWithUnitSeparated(c.surf as number, units.surf_height)}
           {formatValueWithUnitSeparated(c.period as number, 'seconds')}
-        </div>
+        </>
       ) : (
-        <span className="flex-1 text-muted-foreground">—</span>
+        <span className="text-muted-foreground">—</span>
       )}
       {hasWind && (
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="ml-1 flex items-center gap-1.5">
           {formatValueWithUnitSeparated(
             c.windSpeed as number,
             units.wind_speed
@@ -125,13 +121,16 @@ export function SpotSummaryCard({
             <Video className="size-3.5 shrink-0" strokeWidth={1.5} />
           )}
         </div>
-        {spot.distance !== undefined && (
-          <ItemDescription className="flex items-center gap-2 text-xs">
-            <span className="flex-1">{formatDistance(spot.distance)}</span>
-          </ItemDescription>
-        )}
-        {conditions !== undefined && units && (
-          <NowConditionsRow conditions={conditions} units={units} />
+        {(spot.distance !== undefined ||
+          (conditions !== undefined && units)) && (
+          <div className="flex w-full min-w-0 items-center gap-2 text-xs leading-normal text-muted-foreground">
+            <span className="min-w-0 flex-1 truncate">
+              {spot.distance !== undefined && formatDistance(spot.distance)}
+            </span>
+            {conditions !== undefined && units && (
+              <NowConditionsGroup conditions={conditions} units={units} />
+            )}
+          </div>
         )}
       </ItemContent>
     </Item>
