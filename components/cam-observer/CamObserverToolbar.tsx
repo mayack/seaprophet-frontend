@@ -16,6 +16,7 @@ import type { HourlyForecast } from '@/api/polvo/interfaces/forecast'
 import type { HeightUnit } from '@/constants/units'
 import { normalizeUserUnits } from '@/constants/units'
 import { useUser } from '@/contexts/UserContext'
+import { useIsClient } from '@/hooks/useIsClient'
 import { cn } from '@/lib/utils'
 import { View, X } from 'lucide-react'
 
@@ -215,13 +216,9 @@ export function CamObserverToolbar({
   const statusTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // Portal to <body> so the fixed toolbar isn't trapped by the spot panel's
   // transform (a transformed ancestor becomes the containing block for fixed
-  // children) or clipped by its overflow-hidden. Mount-gated to avoid SSR/
-  // hydration mismatches.
-  const [mounted, setMounted] = useState(false)
-  useEffect(() => {
-    const raf = requestAnimationFrame(() => setMounted(true))
-    return (): void => cancelAnimationFrame(raf)
-  }, [])
+  // children) or clipped by its overflow-hidden. Browser-only, as there's no
+  // <body> to portal to on the server.
+  const isClient = useIsClient()
 
   useEffect(() => {
     if (!status?.startsWith('Saved')) return
@@ -410,7 +407,7 @@ export function CamObserverToolbar({
     </div>
   )
 
-  if (!mounted) return null
+  if (!isClient) return null
 
   return createPortal(toolbar, document.body)
 }
