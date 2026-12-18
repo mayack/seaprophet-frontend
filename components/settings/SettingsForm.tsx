@@ -39,7 +39,9 @@ export function SettingsForm(): React.JSX.Element {
 
   return (
     <div className="flex flex-col sm:max-h-[min(32rem,85dvh)] sm:flex-row sm:overflow-hidden">
-      <aside className="flex shrink-0 flex-col gap-3 border-b bg-muted/50 p-5 pt-12 pb-3 sm:w-52 sm:gap-3.25 sm:border-r sm:border-b-0 sm:pt-5 sm:pb-5">
+      {/* Tabs sit 6px in: their 8px corners (rounded-md) + 6px = the
+          dialog's 14px corner (rounded-xl), so the curves nest. */}
+      <aside className="flex shrink-0 flex-col gap-3 border-b bg-muted/50 p-1.5 sm:w-52 sm:gap-3.25 sm:border-r sm:border-b-0">
         <DialogTitle className="sr-only">Settings</DialogTitle>
         <DialogDescription className="sr-only">
           Manage your account, appearance, and forecast preferences.

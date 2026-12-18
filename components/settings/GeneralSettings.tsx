@@ -220,38 +220,38 @@ export function GeneralSettings(): React.JSX.Element {
       {appleMobile && (
         <>
           <FieldSeparator />
-          <Field orientation="horizontal">
+          {/* Wraps: label and tabs share the first line, the note takes a
+              full line of its own under them. */}
+          <Field orientation="horizontal" className="flex-wrap">
             <FieldLabel>Directions</FieldLabel>
-            <div className="flex flex-col items-end gap-2">
-              <Tabs
-                value={directionsApp}
-                onValueChange={(value) => {
-                  if (value === directionsApp) return
-                  void save(
-                    { directionsApp: value as DirectionsApp },
-                    { success: 'Directions app updated' }
-                  )
-                }}
-              >
-                <TabsList>
-                  {DIRECTIONS_OPTIONS.map(({ value, label }) => (
-                    <TabsTrigger
-                      key={value}
-                      value={value}
-                      disabled={isSaving('directionsApp')}
-                      className={SETTINGS_TAB_FOCUS}
-                    >
-                      {label}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </Tabs>
-              {directionsApp === 'google' && (
-                <FieldDescription className="text-right">
-                  Needs the Google Maps app installed.
-                </FieldDescription>
-              )}
-            </div>
+            <Tabs
+              value={directionsApp}
+              onValueChange={(value) => {
+                if (value === directionsApp) return
+                void save(
+                  { directionsApp: value as DirectionsApp },
+                  { success: 'Directions app updated' }
+                )
+              }}
+            >
+              <TabsList>
+                {DIRECTIONS_OPTIONS.map(({ value, label }) => (
+                  <TabsTrigger
+                    key={value}
+                    value={value}
+                    disabled={isSaving('directionsApp')}
+                    className={SETTINGS_TAB_FOCUS}
+                  >
+                    {label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+            {directionsApp === 'google' && (
+              <FieldDescription className="basis-full text-right text-xs text-wrap">
+                Needs the Google Maps app installed.
+              </FieldDescription>
+            )}
           </Field>
         </>
       )}
