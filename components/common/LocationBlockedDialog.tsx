@@ -80,7 +80,7 @@ export function LocationBlockedDialog({
             Location is blocked
           </DialogTitle>
           <DialogDescription>
-            Your browser is blocking SeaProphet from using your location. To
+            Your browser is blocking Sea Prophet from using your location. To
             allow it:
           </DialogDescription>
         </DialogHeader>
