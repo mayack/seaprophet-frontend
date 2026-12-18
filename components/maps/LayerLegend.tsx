@@ -93,7 +93,7 @@ export function LayerLegend({
       role="img"
       style={{ ...style, background: gradient(scale) }}
       className={cn(
-        'flex h-5 w-64 items-center overflow-hidden rounded-full text-[10px] font-semibold text-white tabular-nums shadow-sm ring-1 ring-black/10 [text-shadow:0_0_2px_rgb(0_0_0/0.6)]',
+        'flex h-4 w-64 items-center overflow-hidden rounded-full text-[9px] leading-none font-semibold text-white tabular-nums shadow-sm ring-1 ring-black/10 [text-shadow:0_0_2px_rgb(0_0_0/0.6)]',
         className
       )}
     >

@@ -1,8 +1,7 @@
 /**
- * App-shell layout constants. The layers bar floats over the map: from sm up
- * at the top, clear of the search button and the top-right buttons; on
- * phones at the bottom, a gap above the spot cards or sheet, with the
- * layer's legend inside it.
+ * App-shell layout constants. The layers bar floats over the map at the
+ * bottom, a gap above the spot cards or sheet, with the layer's legend
+ * inside it.
  */
 export const LAYOUT = {
   /** The map's corner controls' inset from its edges (px; top-4 / left-4). */

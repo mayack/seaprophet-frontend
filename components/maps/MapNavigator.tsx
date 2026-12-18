@@ -34,7 +34,6 @@ import { getSpotIdFromRoute } from '@/lib/spotNavigation'
 import { normalizeUserSettings } from '@/lib/userSettings'
 import { cn } from '@/lib/utils'
 import { HomeSpotEditBar } from './HomeSpotEditBar'
-import { LayerLegend } from './LayerLegend'
 import { LayersBar } from './LayersBar'
 import { MapControls } from './MapControls'
 import { syncActiveSpotPinState } from './spotClusters'
@@ -148,25 +147,19 @@ export function MapNavigator(): React.JSX.Element {
   const showLayersBar = activeLayer !== null && !isEditing && !mapTouchBlocked
 
   // Just above whatever covers the bottom of the map — the spot cards, or
-  // the spot sheet while a spot is open: where the layers bar sits on
-  // phones, and the legend on tablets while the cards are away.
+  // the spot sheet while a spot is open: where the layers bar sits.
   const [carouselHeight, setCarouselHeight] = useState(0)
-  // From sm up the bar sits at the top, clear of the search button and the
-  // top-right buttons, which vary with sign-in: measure them.
-  const [topRightPx, setTopRightPx] = useState(0)
-  const topRightRef = useCallback((el: HTMLDivElement | null) => {
-    if (!el) return
-    const observer = new ResizeObserver(() => setTopRightPx(el.offsetWidth))
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [])
+  // The desktop spot panel is open: the bar sits beside it, at the bottom
+  // (the cards under it are hidden).
+  const besidePanel = isDesktop && isSpotOpen
   // Until the sheet reports its height (just after a spot opens, or as it
   // closes), stay on the cards' height rather than dropping to 0 — so the bar
   // moves once, from the cards to the sheet, instead of dipping in between.
   // The cards' strip pads the cards' tops by a gap already (pt-3), so over
   // the cards that padding is the gap.
-  const layersBarBottomPx =
-    isSpotOpen && mobileBottomInset !== null
+  const layersBarBottomPx = besidePanel
+    ? LAYOUT.edgePx
+    : isSpotOpen && mobileBottomInset !== null
       ? mobileBottomInset + LAYOUT.topBarGapPx
       : carouselHeight > 0
         ? carouselHeight
@@ -220,11 +213,6 @@ export function MapNavigator(): React.JSX.Element {
     updateSpotLayers,
   })
 
-  // From sm up: the legend rides in the spot cards' arrow row while the
-  // cards show; otherwise it stands alone (see the LayerLegend below).
-  const legendInCarousel =
-    activeLayer !== null && !isSpotOpen && visibleSpots.length > 0
-
   useMapViewMemory(map)
 
   useEffect(() => {
@@ -261,28 +249,8 @@ export function MapNavigator(): React.JSX.Element {
           visible={showLayersBar}
           isEditing={isEditing}
           bottomPx={layersBarBottomPx}
-          topRightPx={topRightPx}
+          besidePanel={besidePanel}
         />
-
-        {/* The active layer's colour scale from sm up (on phones it's in
-            the layers bar). It sits in the spot cards' arrow row, level
-            with the arrows (see legendInCarousel); while the cards are
-            away, at the bottom left: above the spot sheet on tablets, in
-            the corner on desktop. */}
-        {activeLayer && !isEditing && (
-          <LayerLegend
-            layer={activeLayer}
-            style={
-              {
-                '--legend-bottom': `${layersBarBottomPx}px`,
-              } as React.CSSProperties
-            }
-            className={cn(
-              'pointer-events-none absolute bottom-(--legend-bottom) left-4 z-10 hidden sm:flex lg:bottom-4',
-              legendInCarousel && 'sm:hidden'
-            )}
-          />
-        )}
 
         {!isEditing && (
           <TooltipProvider>
@@ -300,10 +268,7 @@ export function MapNavigator(): React.JSX.Element {
               isLoading={isLoading}
             />
 
-            <div
-              ref={topRightRef}
-              className="absolute top-4 right-4 flex flex-row items-center gap-2"
-            >
+            <div className="absolute top-4 right-4 flex flex-row items-center gap-2">
               {userData?.username && (
                 <>
                   <MultiviewsMenu />
@@ -321,14 +286,6 @@ export function MapNavigator(): React.JSX.Element {
             visible={!isSpotOpen}
             onSelectSpot={handleSpotClick}
             onHeightChange={setCarouselHeight}
-            leading={
-              legendInCarousel && activeLayer ? (
-                <LayerLegend
-                  layer={activeLayer}
-                  className="pointer-events-none hidden sm:flex"
-                />
-              ) : undefined
-            }
             conditions={nowConditions}
             conditionsLoading={!nowConditionsLoaded}
             units={cardUnits}

@@ -20,11 +20,6 @@ interface ViewportSpotsCarouselProps {
   units?: UserUnits
   /** Reports the strip's height (px; 0 while it renders nothing). */
   onHeightChange?: (px: number) => void
-  /**
-   * Shown at the left end of the arrows' row, level with them (the active
-   * map layer's legend, from sm up).
-   */
-  leading?: React.ReactNode
 }
 
 export function ViewportSpotsCarousel({
@@ -35,12 +30,11 @@ export function ViewportSpotsCarousel({
   conditionsLoading = false,
   units,
   onHeightChange,
-  leading,
 }: ViewportSpotsCarouselProps): React.JSX.Element | null {
   const rootRef = useRef<HTMLDivElement>(null)
   const hasSpots = spots.length > 0
 
-  // Let the map stack things above the strip (the layers bar on mobile).
+  // Let the map stack things above the strip (the layers bar).
   useEffect(() => {
     if (!onHeightChange) return undefined
     const root = rootRef.current
@@ -109,40 +103,38 @@ export function ViewportSpotsCarousel({
           : 'pointer-events-none opacity-0'
       )}
     >
-      {(showControls || leading) && (
-        <div className="hidden items-center justify-between gap-4 px-4 sm:flex">
-          {leading ?? <span />}
-          {/* ml-auto: at the right even when `leading` hides itself at
-              this width and the row has no left item. */}
-          <div
-            className={cn(
-              'ml-auto flex rounded-md shadow-sm ring-1 ring-foreground/10',
-              !showControls && 'invisible'
-            )}
+      {/* From sm up the arrows' row always takes its room, the arrows hidden
+          when every card fits, so the strip's height (and the layers bar
+          above it) doesn't jump as spots come and go. */}
+      <div className="hidden justify-end px-4 sm:flex">
+        <div
+          className={cn(
+            'flex rounded-md shadow-sm ring-1 ring-foreground/10',
+            !showControls && 'invisible'
+          )}
+        >
+          <Button
+            variant="elevated"
+            size="icon-xs"
+            onClick={scrollPrev}
+            disabled={!canPrev}
+            aria-label="Previous visible spots"
+            className="rounded-r-none shadow-none ring-0"
           >
-            <Button
-              variant="elevated"
-              size="icon-xs"
-              onClick={scrollPrev}
-              disabled={!canPrev}
-              aria-label="Previous visible spots"
-              className="rounded-r-none shadow-none ring-0"
-            >
-              <ChevronLeft />
-            </Button>
-            <Button
-              variant="elevated"
-              size="icon-xs"
-              onClick={scrollNext}
-              disabled={!canNext}
-              aria-label="Next visible spots"
-              className="rounded-l-none shadow-none ring-0"
-            >
-              <ChevronRight />
-            </Button>
-          </div>
+            <ChevronLeft />
+          </Button>
+          <Button
+            variant="elevated"
+            size="icon-xs"
+            onClick={scrollNext}
+            disabled={!canNext}
+            aria-label="Next visible spots"
+            className="rounded-l-none shadow-none ring-0"
+          >
+            <ChevronRight />
+          </Button>
         </div>
-      )}
+      </div>
       <div className="embla overflow-hidden px-4 pt-3 pb-2" ref={emblaRef}>
         <div className="embla__container flex gap-2 pb-2">
           {spots.map((spot) => (
