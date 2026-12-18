@@ -142,13 +142,7 @@ function Steps({ kind }: { kind: BrowserKind }): React.JSX.Element {
               reload the page.
             </>,
           ]}
-          more={
-            <>
-              A crossed-out location icon at the right end of the address bar
-              opens the same choice: pick <b>Always allow</b>.{' '}
-              <DesktopSystemHint />
-            </>
-          }
+          more={<DesktopSystemHint />}
         />
       )
     case 'edge':
@@ -157,10 +151,9 @@ function Steps({ kind }: { kind: BrowserKind }): React.JSX.Element {
           steps={[
             <>Click the lock icon at the left end of the address bar.</>,
             <>
-              Choose <b>Permissions for this site</b> and set <b>Location</b> to{' '}
-              <b>Allow</b>.
+              Choose <b>Permissions for this site</b>, set <b>Location</b> to{' '}
+              <b>Allow</b>, then reload the page.
             </>,
-            <>Reload the page.</>,
           ]}
           more={<DesktopSystemHint />}
         />
@@ -174,15 +167,14 @@ function Steps({ kind }: { kind: BrowserKind }): React.JSX.Element {
               bar.
             </>,
             <>
-              Clear the <b>Blocked</b> location permission with its <b>×</b>.
+              Clear the <b>Blocked</b> location permission with its <b>×</b>,
+              then reload and allow location when asked.
             </>,
-            <>Reload the page and allow location when asked.</>,
           ]}
           more={
             <>
-              Not listed there? Open Firefox <b>Settings</b> →{' '}
-              <b>Privacy &amp; Security</b> → <b>Permissions</b> →{' '}
-              <b>Location</b> and remove this site. <DesktopSystemHint />
+              Not listed? Remove this site in Firefox <b>Settings</b> →{' '}
+              <b>Privacy &amp; Security</b> → <b>Location</b>.
             </>
           }
         />
@@ -196,9 +188,9 @@ function Steps({ kind }: { kind: BrowserKind }): React.JSX.Element {
               the <b>Websites</b> tab.
             </>,
             <>
-              Choose <b>Location</b> and set this site to <b>Allow</b>.
+              Choose <b>Location</b>, set this site to <b>Allow</b>, then reload
+              the page.
             </>,
-            <>Reload the page.</>,
           ]}
           more={<DesktopSystemHint />}
         />
@@ -242,9 +234,9 @@ function Steps({ kind }: { kind: BrowserKind }): React.JSX.Element {
               you&apos;re using.
             </>,
             <>
-              Set <b>Location</b> to <b>While Using the App</b>.
+              Set <b>Location</b> to <b>While Using the App</b>, then come back
+              and reload the page.
             </>,
-            <>Come back and reload the page.</>,
           ]}
           more={
             <>
@@ -260,14 +252,14 @@ function Steps({ kind }: { kind: BrowserKind }): React.JSX.Element {
           steps={[
             <>Tap the site settings icon at the left end of the address bar.</>,
             <>
-              Tap <b>Permissions</b> and turn <b>Location</b> on.
+              Tap <b>Permissions</b>, turn <b>Location</b> on, then reload the
+              page.
             </>,
-            <>Reload the page.</>,
           ]}
           more={
             <>
-              Still blocked? In Android <b>Settings</b> → <b>Location</b>, make
-              sure location is on and Chrome is allowed to use it.
+              Still blocked? Turn on <b>Location</b> in Android <b>Settings</b>{' '}
+              and allow it for Chrome.
             </>
           }
         />
@@ -277,10 +269,9 @@ function Steps({ kind }: { kind: BrowserKind }): React.JSX.Element {
         <StepList
           steps={[
             <>
-              Open your browser&apos;s settings for this site and set{' '}
-              <b>Location</b> to <b>Allow</b>.
+              Open your browser&apos;s settings for this site, set{' '}
+              <b>Location</b> to <b>Allow</b>, then reload the page.
             </>,
-            <>Reload the page.</>,
           ]}
           more={
             <>
@@ -296,11 +287,8 @@ function Steps({ kind }: { kind: BrowserKind }): React.JSX.Element {
 function DesktopSystemHint(): React.JSX.Element {
   return (
     <>
-      Still blocked? Your computer may be blocking the browser: on a Mac, check{' '}
-      <b>System Settings</b> → <b>Privacy &amp; Security</b> →{' '}
-      <b>Location Services</b>; on Windows, <b>Settings</b> →{' '}
-      <b>Privacy &amp; security</b> → <b>Location</b>. A VPN or privacy
-      extension can also block location.
+      Still blocked? Allow location for your browser under{' '}
+      <b>Privacy &amp; Security</b> in your computer&apos;s settings.
     </>
   )
 }
@@ -308,9 +296,8 @@ function DesktopSystemHint(): React.JSX.Element {
 function IOSSafariSystemHint(): React.JSX.Element {
   return (
     <>
-      Already set to Allow? In iPhone <b>Settings</b> →{' '}
-      <b>Privacy &amp; Security</b> → <b>Location Services</b>, make sure
-      it&apos;s on, then set <b>Safari Websites</b> to{' '}
+      Still blocked? In iPhone <b>Settings</b> → <b>Privacy &amp; Security</b> →{' '}
+      <b>Location Services</b>, set <b>Safari Websites</b> to{' '}
       <b>While Using the App</b>.
     </>
   )
