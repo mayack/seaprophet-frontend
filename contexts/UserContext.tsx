@@ -344,7 +344,7 @@ export function UserProvider({
       return (): void => cancelAnimationFrame(raf)
     }
 
-    // The first fix on enable is driven by the map (useMapbox), which also owns
+    // The first fix on enable is driven by the map (useUserLocation), which also owns
     // the locate-button loading/error states — so we don't request here.
     const {
       pollFailureLimpThreshold,

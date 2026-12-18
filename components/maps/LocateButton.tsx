@@ -109,7 +109,7 @@ function LocationConsentDialog({
 
   const handleEnable = (): void => {
     onOpenChange(false)
-    // Just flip the toggle. The map reacts on its own: useMapbox arms a recenter
+    // Just flip the toggle. The map reacts on its own: useUserLocation arms a recenter
     // when tracking turns on and UserContext fetches a fresh fix, so the camera
     // flies to the user once located — unless they take the map over first.
     void save(

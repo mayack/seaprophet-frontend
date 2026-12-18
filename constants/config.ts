@@ -194,7 +194,7 @@ export const CONFIG = {
     ui: {
       loadingText: 'Scanning...',
     } satisfies MapUIConfig,
-    // User-location marker retry behaviour in useMapbox.
+    // Retries placing the blue dot while the map style loads (useUserLocationDot).
     userMarker: {
       maxRetries: 10, // ~5s of attempts at retryDelayMs each
       retryDelayMs: 500,
