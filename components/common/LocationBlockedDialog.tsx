@@ -8,7 +8,7 @@ import {
   SlidersHorizontal,
   type LucideIcon,
 } from 'lucide-react'
-import { useState, useSyncExternalStore } from 'react'
+import { useSyncExternalStore } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -67,10 +67,7 @@ export function LocationBlockedDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
 }): React.JSX.Element {
-  const detected = useBrowserKind()
-  // DEBUG (temporary): in `next dev`, tabs above the steps preview every browser.
-  const [preview, setPreview] = useState<BrowserKind | null>(null)
-  const kind = preview ?? detected
+  const kind = useBrowserKind()
   const host = useHost()
   const bar = ADDRESS_BAR[kind]
 
@@ -87,13 +84,6 @@ export function LocationBlockedDialog({
             allow it:
           </DialogDescription>
         </DialogHeader>
-        {process.env.NODE_ENV === 'development' && (
-          <BrowserPreviewTabs
-            value={kind}
-            detected={detected}
-            onChange={setPreview}
-          />
-        )}
         {bar && (
           <AddressBarSketch icon={bar.icon} side={bar.side} host={host} />
         )}
@@ -345,53 +335,6 @@ function StepList({
           {more}
         </p>
       )}
-    </div>
-  )
-}
-
-// DEBUG (temporary): delete with the tabs above once the copy is checked.
-const PREVIEW_KINDS: Array<[BrowserKind, string]> = [
-  ['chrome', 'Chrome'],
-  ['edge', 'Edge'],
-  ['firefox', 'Firefox'],
-  ['safari-mac', 'Safari Mac'],
-  ['safari-ios', 'Safari iOS 26'],
-  ['safari-ios-legacy', 'Safari iOS 18'],
-  ['ios-other', 'iOS other'],
-  ['chrome-android', 'Android'],
-  ['other', 'Other'],
-]
-
-function BrowserPreviewTabs({
-  value,
-  detected,
-  onChange,
-}: {
-  value: BrowserKind
-  detected: BrowserKind
-  onChange: (kind: BrowserKind) => void
-}): React.JSX.Element {
-  return (
-    <div
-      role="tablist"
-      className="grid grid-cols-3 gap-1 rounded-md border border-dashed border-amber-500/60 bg-muted p-1"
-    >
-      {PREVIEW_KINDS.map(([kind, label]) => (
-        <button
-          key={kind}
-          type="button"
-          role="tab"
-          aria-selected={kind === value}
-          onClick={() => onChange(kind)}
-          className={cn(
-            'truncate rounded px-1.5 py-1 text-xs text-muted-foreground hover:text-foreground',
-            kind === value && 'bg-background text-foreground shadow-sm'
-          )}
-        >
-          {label}
-          {kind === detected && ' •'}
-        </button>
-      ))}
     </div>
   )
 }
