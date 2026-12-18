@@ -15,6 +15,8 @@ interface ViewportSpotsCarouselProps {
   visible: boolean
   onSelectSpot: (spot: SpotSummary) => void
   conditions?: Record<string, NowConditions>
+  /** True until conditions first load: cards show skeletons. */
+  conditionsLoading?: boolean
   units?: UserUnits
   /** Reports the strip's height (px; 0 while it renders nothing). */
   onHeightChange?: (px: number) => void
@@ -30,6 +32,7 @@ export function ViewportSpotsCarousel({
   visible,
   onSelectSpot,
   conditions,
+  conditionsLoading = false,
   units,
   onHeightChange,
   leading,
@@ -155,6 +158,7 @@ export function ViewportSpotsCarousel({
                 conditions={
                   conditions ? (conditions[String(spot.id)] ?? null) : undefined
                 }
+                conditionsLoading={conditionsLoading}
                 units={units}
               />
             </div>

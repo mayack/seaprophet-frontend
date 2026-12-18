@@ -15,14 +15,17 @@ import { fetchNowConditions, isAbortError } from '@/lib/appApi'
 const REFRESH_MS = 5 * 60 * 1000 // matches the backend summary micro-cache
 
 const NowConditionsContext = createContext<Record<string, NowConditions>>({})
+// False until the first fetch settles (with data or an error), so cards can
+// show skeletons while loading and dashes only when there is nothing to show.
+const NowConditionsLoadedContext = createContext(false)
 
 /**
  * Current-hour conditions for all spots, keyed by spotId, refreshed every
  * 5 minutes — ONE poller for the whole map shell (map cards and the panel's
  * nearby cards used to each fetch the full summary, and the panel's copy again
- * on every spot open). Null-safe by design: on error or while loading it holds
- * an empty map and cards render "—" — there is nothing heavier to retry, the
- * backend never builds on a miss.
+ * on every spot open). Null-safe by design: while the first load runs cards
+ * show skeletons; after it (or on error) a spot with no entry renders "—" —
+ * there is nothing heavier to retry, the backend never builds on a miss.
  */
 export function NowConditionsProvider({
   children,
@@ -34,6 +37,7 @@ export function NowConditionsProvider({
     userData.settings.units
   )
   const [entries, setEntries] = useState<NowConditions[]>([])
+  const [loaded, setLoaded] = useState(false)
 
   useEffect(() => {
     let controller: AbortController | null = null
@@ -47,10 +51,13 @@ export function NowConditionsProvider({
         current.signal
       )
         .then((data) => {
-          if (!current.signal.aborted) setEntries(data)
+          if (current.signal.aborted) return
+          setEntries(data)
+          setLoaded(true)
         })
         .catch((error: unknown) => {
           if (isAbortError(error)) return
+          setLoaded(true)
           // Keep the last good values; the next refresh tries again.
         })
     }
@@ -72,7 +79,9 @@ export function NowConditionsProvider({
 
   return (
     <NowConditionsContext.Provider value={value}>
-      {children}
+      <NowConditionsLoadedContext.Provider value={loaded}>
+        {children}
+      </NowConditionsLoadedContext.Provider>
     </NowConditionsContext.Provider>
   )
 }
@@ -80,4 +89,9 @@ export function NowConditionsProvider({
 /** Current-hour conditions keyed by spotId (empty until the first load). */
 export function useNowConditions(): Record<string, NowConditions> {
   return useContext(NowConditionsContext)
+}
+
+/** Whether the first load has settled; until then cards show skeletons. */
+export function useNowConditionsLoaded(): boolean {
+  return useContext(NowConditionsLoadedContext)
 }

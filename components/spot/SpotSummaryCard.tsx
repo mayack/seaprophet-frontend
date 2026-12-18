@@ -11,23 +11,45 @@ import {
   ItemDescription,
   ItemTitle,
 } from '@/components/ui/item'
+import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { formatDistance } from '@/utils/location'
 import { Video } from 'lucide-react'
 import React from 'react'
 
+// Every state of the conditions row (loading, no data, data) shares this
+// box, so the card never changes height as values arrive.
+const CONDITIONS_ROW = 'mt-1 flex h-4 w-full min-w-0 items-center gap-2 text-xs'
+
 /** Current-conditions row for the map cards, composed from the SAME
  *  components the spot forecast table uses (SurfItem + WindItem from
- *  CellItems) so the two can never drift visually. Null fields (cold
- *  forecast cache) render as an em dash; the 5-min summary refresh fills
- *  them in — never refetched harder client-side. */
+ *  CellItems) so the two can never drift visually. Skeletons while the
+ *  first load runs; null fields (cold forecast cache) then render as an em
+ *  dash, and the 5-min summary refresh fills them in — never refetched
+ *  harder client-side. */
 function NowConditionsRow({
   conditions,
+  loading,
   units,
 }: {
   conditions: NowConditions | null
+  loading: boolean
   units: UserUnits
 }): React.JSX.Element {
+  if (loading && conditions === null) {
+    return (
+      <div className={CONDITIONS_ROW} aria-hidden>
+        {/* Thin bars, centred in the row's text-height box; the wind
+            side mirrors speed + the 14px direction circle. */}
+        <Skeleton className="h-2 w-16 rounded-full" />
+        <div className="ml-auto flex items-center gap-1.5">
+          <Skeleton className="h-2 w-8 rounded-full" />
+          <Skeleton className="size-3.5 rounded-full" />
+        </div>
+      </div>
+    )
+  }
+
   const c = conditions
   const hasSurf = c !== null && c.surf !== null && c.period !== null
   const hasWind =
@@ -38,14 +60,14 @@ function NowConditionsRow({
 
   if (!hasSurf && !hasWind) {
     return (
-      <ItemDescription className="flex items-center gap-2 text-xs">
+      <div className={cn(CONDITIONS_ROW, 'text-muted-foreground')}>
         <span>—</span>
-      </ItemDescription>
+      </div>
     )
   }
 
   return (
-    <div className="mt-1 flex w-full min-w-0 items-center gap-2 text-xs">
+    <div className={CONDITIONS_ROW}>
       {hasSurf ? (
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {formatValueWithUnitSeparated(c.surf as number, units.surf_height)}
@@ -78,8 +100,11 @@ interface SpotSummaryCardProps {
   interactive?: boolean
   disabled?: boolean
   /** Current-hour conditions (map cards). `undefined` = feature not wired
-   *  for this card; `null` = wired but no data yet → dashes. */
+   *  for this card; `null` = wired but no data → dashes (or skeletons
+   *  while `conditionsLoading`). */
   conditions?: NowConditions | null
+  /** True until conditions first load: the row shows skeletons. */
+  conditionsLoading?: boolean
   units?: UserUnits
 }
 
@@ -90,6 +115,7 @@ export function SpotSummaryCard({
   interactive = false,
   disabled = false,
   conditions,
+  conditionsLoading = false,
   units,
 }: SpotSummaryCardProps): React.JSX.Element {
   const interactiveClasses =
@@ -135,7 +161,11 @@ export function SpotSummaryCard({
           </ItemDescription>
         )}
         {conditions !== undefined && units && (
-          <NowConditionsRow conditions={conditions} units={units} />
+          <NowConditionsRow
+            conditions={conditions}
+            loading={conditionsLoading}
+            units={units}
+          />
         )}
       </ItemContent>
     </Item>

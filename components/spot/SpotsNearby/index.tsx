@@ -9,7 +9,10 @@ import { useSpotNavigation } from '@/hooks/useSpotNavigation'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { SPOT_PANEL } from '@/constants/spotPanel'
 import { SpotSummaryCard } from '@/components/spot/SpotSummaryCard'
-import { useNowConditions } from '@/contexts/NowConditionsContext'
+import {
+  useNowConditions,
+  useNowConditionsLoaded,
+} from '@/contexts/NowConditionsContext'
 import { useUser } from '@/contexts/UserContext'
 import { normalizeUserUnits } from '@/constants/units'
 
@@ -37,6 +40,7 @@ export function SpotsNearby({
   )
   // Shared with the map cards (one poller in MapLayoutShell).
   const nowConditions = useNowConditions()
+  const nowConditionsLoaded = useNowConditionsLoaded()
   const [emblaRef, emblaApi] = useEmblaCarousel({
     align: 'start',
     containScroll: 'keepSnaps',
@@ -118,6 +122,7 @@ export function SpotsNearby({
                   <SpotSummaryCard
                     spot={spot}
                     conditions={nowConditions[String(spot.id)] ?? null}
+                    conditionsLoading={!nowConditionsLoaded}
                     units={units}
                     interactive
                     onSelect={(selectedSpot) =>

@@ -13,7 +13,10 @@ import { CONFIG } from '@/constants/config'
 import { LAYOUT } from '@/constants/layout'
 import { normalizeUserUnits } from '@/constants/units'
 import { useHomeSpot } from '@/contexts/HomeSpotContext'
-import { useNowConditions } from '@/contexts/NowConditionsContext'
+import {
+  useNowConditions,
+  useNowConditionsLoaded,
+} from '@/contexts/NowConditionsContext'
 import { useSpotPanel } from '@/contexts/SpotPanelContext'
 import { useTopBar } from '@/contexts/TopBarContext'
 import { useUser } from '@/contexts/UserContext'
@@ -189,6 +192,7 @@ export function MapNavigator(): React.JSX.Element {
     [userData.settings.units]
   )
   const nowConditions = useNowConditions()
+  const nowConditionsLoaded = useNowConditionsLoaded()
 
   const { resetFocus } = useSpotCamera({
     camera,
@@ -326,6 +330,7 @@ export function MapNavigator(): React.JSX.Element {
               ) : undefined
             }
             conditions={nowConditions}
+            conditionsLoading={!nowConditionsLoaded}
             units={cardUnits}
           />
         )}
