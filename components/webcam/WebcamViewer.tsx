@@ -17,7 +17,7 @@ import { useWarmOtherCams } from './useWarmOtherCams'
 import { useWebcamStream } from './useWebcamStream'
 
 /** Loading for longer than this shows "This camera takes longer to load". */
-const SLOW_LOAD_NOTICE_MS = 2000
+const SLOW_LOAD_NOTICE_MS = 6000
 
 /**
  * For a button over the video. With a mouse it stays hidden until the pointer

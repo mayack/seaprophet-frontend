@@ -256,7 +256,9 @@ describe('WebcamViewer', () => {
     vi.mocked(fetchWebcamUrl).mockReturnValue(new Promise(() => {}))
     await show([camaramar(1), camaramar(2)])
     expect(screen.queryByText(slow)).toBeNull()
-    await tick(2000)
+    await tick(5900)
+    expect(screen.queryByText(slow)).toBeNull()
+    await tick(100)
     expect(screen.getByText(slow)).toBeTruthy()
 
     await press('CAM 2')
