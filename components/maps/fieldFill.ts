@@ -200,6 +200,21 @@ interface Geometry {
   box: Box
 }
 
+/** Mercator box around the tiles the features came from. */
+function tileBounds(features: mapboxgl.GeoJSONFeature[]): Box {
+  const box: Box = [Infinity, Infinity, -Infinity, -Infinity]
+  for (const f of features) {
+    const t = (f as { tile?: { z: number; x: number; y: number } }).tile
+    if (!t) continue
+    const n = 2 ** t.z
+    box[0] = Math.min(box[0], t.x / n)
+    box[1] = Math.min(box[1], t.y / n)
+    box[2] = Math.max(box[2], (t.x + 1) / n)
+    box[3] = Math.max(box[3], (t.y + 1) / n)
+  }
+  return box[0] === Infinity ? NO_BOX : box
+}
+
 /** The sea shapes of every loaded tile, triangulated around `origin`. */
 function waterGeometry(map: mapboxgl.Map): Geometry {
   const query = (source: string): mapboxgl.GeoJSONFeature[] =>
@@ -232,24 +247,18 @@ function waterGeometry(map: mapboxgl.Map): Geometry {
       else if (g.type === 'MultiPolygon') g.coordinates.forEach(addPolygon)
     }
   }
-  addAll(query(SEA_COARSE_SOURCE))
-  const coarseCount = indices.length
-  const detailFrom = vertices.length
-  addAll(query(SEA_SOURCE))
+  // The coarse shapes stand in only while detailed tiles load, and only
+  // outside the tiles that have: within a loaded tile the detailed shapes
+  // are the whole truth, land included (a coarse outline there coloured a
+  // town). Once the view's tiles are all in, they go.
+  const detailed = query(SEA_SOURCE)
   let box = NO_BOX
-  if (vertices.length > detailFrom) {
-    box = [Infinity, Infinity, -Infinity, -Infinity]
-    for (let i = detailFrom; i < vertices.length; i += 2) {
-      const x = vertices[i] + origin[0]
-      const y = vertices[i + 1] + origin[1]
-      box = [
-        Math.min(box[0], x),
-        Math.min(box[1], y),
-        Math.max(box[2], x),
-        Math.max(box[3], y),
-      ]
-    }
+  if (!map.getSource(SEA_SOURCE) || !map.isSourceLoaded(SEA_SOURCE)) {
+    addAll(query(SEA_COARSE_SOURCE))
+    if (detailed.length) box = tileBounds(detailed)
   }
+  const coarseCount = indices.length
+  addAll(detailed)
   return {
     vertices: new Float32Array(vertices),
     indices: new Uint32Array(indices),
