@@ -93,9 +93,8 @@ export function LocationConsentDialog({
         </ul>
 
         <p className="text-xs text-muted-foreground">
-          It stays on your device and is never saved to your account. Mapbox
-          gets it only to work out drive times. You can turn this off anytime in
-          Settings.
+          It’s never saved to your account, and it’s only shared to work out
+          drive times. You can turn this off anytime in Settings.
         </p>
 
         <DialogFooter>
