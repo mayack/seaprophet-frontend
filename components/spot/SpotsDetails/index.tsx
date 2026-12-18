@@ -17,7 +17,7 @@ import React, { useState } from 'react'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { useUser } from '@/contexts/UserContext'
 import { useToggleFavorite } from '@/hooks/useToggleFavorite'
-import { useDriveTime, useOpensAppleMaps } from '@/hooks/useDriveTime'
+import { useDriveTime, useIsAppleMobile } from '@/hooks/useDriveTime'
 import { LocationConsentDialog } from '@/components/common/LocationConsentDialog'
 import { LocationBlockedDialog } from '@/components/common/LocationBlockedDialog'
 import { directionsUrl, formatDriveTime, type LatLong } from '@/lib/driveTime'
@@ -100,9 +100,9 @@ export function SpotDetailHeader({
         )}
         <h1 className="text-2xl font-bold sm:text-4xl">{spotName}</h1>
       </div>
-      {/* Nudged up so the drive time under the car sits inside the
-          header rather than hanging below the title. */}
-      <div className="flex shrink-0 -translate-y-1.5 items-center gap-2">
+      {/* Top-aligned with the breadcrumb, so the drive time under the car
+          sits inside the header rather than hanging below the title. */}
+      <div className="flex shrink-0 items-center gap-2 self-start">
         {location && <DirectionsButton spotId={spotId} location={location} />}
         {spotId && (
           <TooltipProvider>
@@ -149,7 +149,7 @@ function DirectionsButton({
   const trackingEnabled = isLocationTrackingOn(userData.settings)
   // With tracking off the context drops the coords, so nothing is asked for.
   const seconds = useDriveTime(spotId, location)
-  const appleMaps = useOpensAppleMaps()
+  const appleMobile = useIsAppleMobile()
   const [showConsent, setShowConsent] = useState(false)
   const [showBlocked, setShowBlocked] = useState(false)
 
@@ -185,10 +185,16 @@ function DirectionsButton({
       </button>
     )
   } else {
+    const href = directionsUrl(
+      location,
+      appleMobile,
+      userData.settings.directionsApp
+    )
     trigger = (
       <a
-        href={directionsUrl(location, appleMaps)}
-        target="_blank"
+        href={href}
+        // An app link (Google Maps on iOS) opens the app, not a new tab.
+        target={href.startsWith('https:') ? '_blank' : undefined}
         rel="noopener noreferrer"
         className={circle}
       >

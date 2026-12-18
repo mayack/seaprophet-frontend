@@ -54,7 +54,14 @@ export interface UserSettings {
    * ('default') or satellite imagery. Unset means satellite.
    */
   mapStyleMode?: import('@/types/map').MapStyleMode
+  /**
+   * Which maps app the spot page's directions button opens on iPhone and
+   * iPad. Unset means Apple Maps. Elsewhere it is always Google Maps.
+   */
+  directionsApp?: DirectionsApp
 }
+
+export type DirectionsApp = 'apple' | 'google'
 
 export interface Multiview {
   id: string

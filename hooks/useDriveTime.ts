@@ -64,7 +64,7 @@ function isAppleMobile(): boolean {
   )
 }
 
-/** Whether directions should open in Apple Maps. False while server rendering. */
-export function useOpensAppleMaps(): boolean {
+/** iPhone or iPad, where the user picks the directions app. False on the server. */
+export function useIsAppleMobile(): boolean {
   return useSyncExternalStore(noopSubscribe, isAppleMobile, () => false)
 }

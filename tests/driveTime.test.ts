@@ -119,10 +119,24 @@ describe('directionsUrl', () => {
     expect(url.searchParams.has('origin')).toBe(false)
   })
 
-  it('uses the unified Apple Maps link on iOS', () => {
+  it('uses the unified Apple Maps link on iOS by default', () => {
     const url = new URL(directionsUrl(guincho, true))
     expect(url.origin + url.pathname).toBe('https://maps.apple.com/directions')
     expect(url.searchParams.get('destination')).toBe('38.7316,-9.4727')
     expect(url.searchParams.get('mode')).toBe('driving')
+    expect(directionsUrl(guincho, true, 'apple')).toBe(url.toString())
+  })
+
+  it('opens the Google Maps app on iOS when the user picked it', () => {
+    const url = new URL(directionsUrl(guincho, true, 'google'))
+    expect(url.protocol).toBe('comgooglemaps:')
+    expect(url.searchParams.get('daddr')).toBe('38.7316,-9.4727')
+    expect(url.searchParams.get('directionsmode')).toBe('driving')
+  })
+
+  it('ignores the choice off iOS, where it is always Google Maps', () => {
+    expect(directionsUrl(guincho, false, 'apple')).toBe(
+      directionsUrl(guincho, false)
+    )
   })
 })

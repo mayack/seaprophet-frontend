@@ -1,3 +1,4 @@
+import type { DirectionsApp } from '@/api/sargo/interfaces/user'
 import { calculateDistance } from '@/utils/location'
 
 export interface LatLong {
@@ -114,12 +115,28 @@ export function formatDriveTime(seconds: number): string {
   return rest === 0 ? `${hours}h` : `${hours}h ${rest}m`
 }
 
-/** Directions to the spot in the phone's maps app, from wherever the user is. */
-export function directionsUrl(to: LatLong, appleMaps: boolean): string {
+/**
+ * Directions to the spot from wherever the user is. On iPhone and iPad the
+ * user picks the app (`directionsApp` setting, Apple Maps unless set);
+ * everywhere else it is Google Maps. iOS doesn't pass Apple Maps links to the
+ * default navigation app, and a web page can't see which apps are installed,
+ * hence the setting.
+ */
+export function directionsUrl(
+  to: LatLong,
+  appleMobile: boolean,
+  app: DirectionsApp = 'apple'
+): string {
   const destination = `${to.lat},${to.long}`
-  if (appleMaps) {
-    // Apple's unified Maps link: iOS hands it to the user's default
-    // navigation app where that can be changed (the EU), else Apple Maps.
+  if (appleMobile && app === 'google') {
+    // Opens the Google Maps app; Safari shows an error if it isn't installed,
+    // which the setting's description warns about.
+    const url = new URL('comgooglemaps://')
+    url.searchParams.set('daddr', destination)
+    url.searchParams.set('directionsmode', 'driving')
+    return url.toString()
+  }
+  if (appleMobile) {
     const url = new URL('https://maps.apple.com/directions')
     url.searchParams.set('destination', destination)
     url.searchParams.set('mode', 'driving')

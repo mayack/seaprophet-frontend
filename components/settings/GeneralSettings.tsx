@@ -10,6 +10,8 @@ import thumbSatelliteDark from '@/app/thumbnail-satellite-dark.webp'
 import { Button } from '@/components/ui/button'
 import {
   Field,
+  FieldContent,
+  FieldDescription,
   FieldGroup,
   FieldLabel,
   FieldSeparator,
@@ -25,6 +27,7 @@ import {
 import { CONFIG } from '@/constants/config'
 import { useHomeSpot } from '@/contexts/HomeSpotContext'
 import { useUser } from '@/contexts/UserContext'
+import { useIsAppleMobile } from '@/hooks/useDriveTime'
 import { useSaveSettings } from '@/hooks/useSaveSettings'
 import { getHomeSpot } from '@/lib/homeSpot'
 import {
@@ -33,9 +36,15 @@ import {
   normalizeUserSettings,
 } from '@/lib/userSettings'
 import { cn } from '@/lib/utils'
+import type { DirectionsApp } from '@/api/sargo/interfaces/user'
 import type { MapStyleMode } from '@/types/map'
 import { AppVersion } from './AppVersion'
 import { SETTINGS_TAB_FOCUS } from './tabFocus'
+
+const DIRECTIONS_OPTIONS = [
+  { value: 'apple', label: 'Apple Maps' },
+  { value: 'google', label: 'Google Maps' },
+] as const satisfies readonly { value: DirectionsApp; label: string }[]
 
 const THEME_OPTIONS = [
   { value: 'light', label: 'Light', icon: Sun },
@@ -74,6 +83,9 @@ export function GeneralSettings(): React.JSX.Element {
   const settings = normalizeUserSettings(userData.settings)
   const homeSpot = getHomeSpot(userData.settings)
   const devModeAccess = hasDevModeAccess(userData)
+  // Only iPhone and iPad get a choice: elsewhere directions open Google Maps.
+  const appleMobile = useIsAppleMobile()
+  const directionsApp = settings.directionsApp ?? 'apple'
 
   const handleMapStyleChange = (mode: MapStyleMode): void => {
     if (settings.mapStyleMode === mode) return
@@ -206,6 +218,43 @@ export function GeneralSettings(): React.JSX.Element {
           }
         />
       </Field>
+
+      {appleMobile && (
+        <>
+          <FieldSeparator />
+          <Field orientation="horizontal">
+            <FieldContent>
+              <FieldLabel>Directions</FieldLabel>
+              <FieldDescription>
+                Google Maps needs its app installed.
+              </FieldDescription>
+            </FieldContent>
+            <Tabs
+              value={directionsApp}
+              onValueChange={(value) => {
+                if (value === directionsApp) return
+                void save(
+                  { directionsApp: value as DirectionsApp },
+                  { success: 'Directions app updated' }
+                )
+              }}
+            >
+              <TabsList>
+                {DIRECTIONS_OPTIONS.map(({ value, label }) => (
+                  <TabsTrigger
+                    key={value}
+                    value={value}
+                    disabled={isSaving('directionsApp')}
+                    className={SETTINGS_TAB_FOCUS}
+                  >
+                    {label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+          </Field>
+        </>
+      )}
 
       <FieldSeparator />
       <Field orientation="horizontal">
