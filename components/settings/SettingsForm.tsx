@@ -39,8 +39,8 @@ export function SettingsForm(): React.JSX.Element {
 
   return (
     <div className="flex flex-col sm:max-h-[min(32rem,85dvh)] sm:flex-row sm:overflow-hidden">
-      <aside className="flex shrink-0 flex-col gap-3 border-b bg-muted/50 p-5 pb-3 sm:w-52 sm:gap-3.25 sm:border-r sm:border-b-0 sm:pb-5">
-        <DialogTitle className="font-semibold">Settings</DialogTitle>
+      <aside className="flex shrink-0 flex-col gap-3 border-b bg-muted/50 p-5 pt-12 pb-3 sm:w-52 sm:gap-3.25 sm:border-r sm:border-b-0 sm:pt-5 sm:pb-5">
+        <DialogTitle className="sr-only">Settings</DialogTitle>
         <DialogDescription className="sr-only">
           Manage your account, appearance, and forecast preferences.
         </DialogDescription>
