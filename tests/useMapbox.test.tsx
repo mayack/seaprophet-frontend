@@ -397,6 +397,38 @@ describe('useMapbox', () => {
     expect(map().dot).toEqual(BEACH)
   })
 
+  it('locates when location is turned on while the map loads', async () => {
+    await show({ showUserLocation: false })
+    act(() => rerender({ showUserLocation: true }))
+    await tick()
+    await load()
+    await locate(BEACH)
+    expect(map().dot).toEqual(BEACH)
+    expect(map().center).toEqual(BEACH)
+    expect(state()).toBe('centered')
+  })
+
+  it("doesn't ask when location is turned off while the map loads", async () => {
+    await show()
+    act(() => rerender({ showUserLocation: false }))
+    await tick()
+    await load()
+    await tick(1000)
+    expect(fixes).toHaveLength(0)
+    expect(state()).toBe('idle')
+  })
+
+  it('asks once when location is turned on just as the map loads', async () => {
+    await show({ showUserLocation: false })
+    act(() => map().fire('load'))
+    act(() => rerender({ showUserLocation: true }))
+    await tick(100)
+    await locate(BEACH)
+    await tick(5000)
+    expect(fixes).toHaveLength(0)
+    expect(map().dot).toEqual(BEACH)
+  })
+
   it('puts the pins and the dot back, dot beneath, after a theme change', async () => {
     await show()
     await load()

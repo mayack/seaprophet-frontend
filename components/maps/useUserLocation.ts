@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -268,40 +269,45 @@ export function useUserLocation(
     }, [requestUserLocation]),
   })
 
-  // First load: locate the user once the map has settled.
+  // First load: locate the user once the map has settled. Reads the settings
+  // as they are by then, so turning location on or off while the map is still
+  // loading counts.
+  const locateOnLoad = useEffectEvent((): void => {
+    // Off, or already asked for (the setting was just turned on, which asks).
+    if (!enabled || locationStateRef.current === 'loading') return
+    // Don't seed the dot from the cached location if permission was revoked —
+    // otherwise a refresh shows a stale dot until the user interacts. (The
+    // permission lookup is async; it's almost always settled by now.)
+    if (permissionRef.current === 'denied') {
+      setLocationState('permission-denied')
+      return
+    }
+    if (latitude && longitude) {
+      // Cached fix: the reconcile effect has already created the dot (it runs
+      // the moment `isLoaded` flips). Here we only arm the recenter — unless
+      // the map started at a remembered/deep-linked position — and let the
+      // controller decide whether to fly (it skips when we're already at the
+      // user, or the user grabbed the camera in the meantime).
+      if (!skipInitialFlyTo) cameraRef.current?.beginRecenter()
+      resolveRecenter([longitude, latitude])
+      return
+    }
+    // No cached location. Re-determine it so the dot + locate button work —
+    // but only when it won't trigger an unsolicited prompt: either permission
+    // is already granted (a returning user whose 5-min cache expired, e.g. the
+    // tab was discarded and reloaded as a deep link) or it's a normal,
+    // non-deep-link load. Recenter only when it's not a deep link.
+    if (permissionRef.current === 'granted' || !skipAutoRequest) {
+      void requestUserLocation(!skipAutoRequest)
+    }
+  })
+
   useLayoutEffect(() => {
-    if (!map || !enabled) return
+    if (!map) return
 
     let timer: ReturnType<typeof setTimeout> | null = null
-    const locate = (): void => {
-      // Don't seed the dot from the cached location if permission was revoked —
-      // otherwise a refresh shows a stale dot until the user interacts. (The
-      // permission lookup is async; it's almost always settled by now.)
-      if (permissionRef.current === 'denied') {
-        setLocationState('permission-denied')
-        return
-      }
-      if (latitude && longitude) {
-        // Cached fix: the reconcile effect has already created the dot (it runs
-        // the moment `isLoaded` flips). Here we only arm the recenter — unless
-        // the map started at a remembered/deep-linked position — and let the
-        // controller decide whether to fly (it skips when we're already at the
-        // user, or the user grabbed the camera in the meantime).
-        if (!skipInitialFlyTo) cameraRef.current?.beginRecenter()
-        resolveRecenter([longitude, latitude])
-        return
-      }
-      // No cached location. Re-determine it so the dot + locate button work —
-      // but only when it won't trigger an unsolicited prompt: either permission
-      // is already granted (a returning user whose 5-min cache expired, e.g. the
-      // tab was discarded and reloaded as a deep link) or it's a normal,
-      // non-deep-link load. Recenter only when it's not a deep link.
-      if (permissionRef.current === 'granted' || !skipAutoRequest) {
-        void requestUserLocation(!skipAutoRequest)
-      }
-    }
     const handleLoad = (): void => {
-      timer = setTimeout(locate, LOAD_SETTLE_MS)
+      timer = setTimeout(() => locateOnLoad(), LOAD_SETTLE_MS)
     }
     map.on('load', handleLoad)
 
@@ -309,9 +315,6 @@ export function useUserLocation(
       map.off('load', handleLoad)
       if (timer) clearTimeout(timer)
     }
-    // Once per map, with what it was opened with: later changes have their own
-    // effects.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map])
 
   const recenterToUser = useCallback((): void => {
