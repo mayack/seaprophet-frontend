@@ -40,7 +40,8 @@ export function rampPixels(stops: FillStop[]): Uint8Array {
     while (k < stops.length - 2 && value > stops[k + 1][0]) k++
     const a = stops[k]
     const b = stops[Math.min(k + 1, stops.length - 1)]
-    const t = b[0] > a[0] ? Math.max(0, Math.min(1, (value - a[0]) / (b[0] - a[0]))) : 0
+    const t =
+      b[0] > a[0] ? Math.max(0, Math.min(1, (value - a[0]) / (b[0] - a[0]))) : 0
     for (let c = 1; c <= 3; c++) {
       out[i * 4 + c - 1] = Math.round(a[c] + (b[c] - a[c]) * t)
     }

@@ -17,6 +17,7 @@ set -euo pipefail
 
 work="${1:?usage: build-sea-tiles.sh <work dir>}"
 mkdir -p "$work/data"
+scripts="$(cd "$(dirname "$0")" && pwd)"
 cd "$work"
 
 if [ ! -f water-polygons-split-4326.zip ]; then
@@ -38,3 +39,8 @@ tippecanoe -o sea.mbtiles -l sea \
   sea.geojsonseq
 
 ls -lh sea.mbtiles
+
+# The zoom-0 tile, as the coarse world outline the app loads once
+# (public/sea-outline-v1.bin; bump its version when it changes).
+tippecanoe-decode sea.mbtiles 0 0 0 > sea-z0.json
+node "$scripts/build-sea-outline.mjs" sea-z0.json

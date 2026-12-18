@@ -3,6 +3,7 @@ import type mapboxgl from 'mapbox-gl'
 import { BASEMAP_LABEL_LAYERS, copyLabelLayer } from './basemapLabels'
 import type { WaterMask } from './canvasOverlayLayer'
 import { CONFIG } from '@/constants/config'
+import { loadSeaOutline, type SeaOutline } from './seaOutline'
 import {
   RAMP_SIZE,
   fieldTexture,
@@ -25,9 +26,10 @@ export type { FillStop }
  * CONFIG.mapbox.seaTiles), read from the loaded vector tiles and
  * triangulated. So the land is the basemap's own in either theme, and a pan
  * or zoom only redraws: nothing is painted per view, so nothing goes grey.
- * Where the detailed sea tiles haven't loaded yet (a zoom-out into tiles
- * never seen), the same shapes at zoom 0–2 stand in for a moment, as Mapbox
- * shows a parent tile while its children load.
+ * Where the detailed sea tiles haven't loaded yet (a zoom-out or a fling
+ * into tiles never seen), a coarse outline of the world's sea, loaded once
+ * (seaOutline.ts), stands in for a moment, as Mapbox shows a parent tile
+ * while its children load.
  */
 
 export interface FieldFillStyle {
@@ -69,18 +71,14 @@ const GPU_LAYER = 'field-fill'
 // names we copy (the basemap's own sources sit inside Standard's import).
 const WATER_SOURCE = 'field-fill-water'
 const WATER_SOURCE_LAYER = 'water'
-// The sea alone (CONFIG.mapbox.seaTiles), which the swell fill is drawn on,
-// and the same at zoom 0–2: a handful of tiles that stay loaded, standing in
-// wherever the detailed ones haven't loaded yet (a zoom-out into tiles never
-// seen), as Mapbox shows a parent tile while its children load.
+// The sea alone (CONFIG.mapbox.seaTiles), which the swell fill is drawn on.
+// Where its tiles haven't loaded yet, the world outline (seaOutline.ts)
+// stands in, as Mapbox shows a parent tile while its children load.
 const SEA_SOURCE = 'field-fill-sea'
 const SEA_LOADER = 'field-fill-sea'
-const SEA_COARSE_SOURCE = 'field-fill-sea-coarse'
-const SEA_COARSE_LOADER = 'field-fill-sea-coarse'
 const SEA_SOURCE_LAYER = 'sea'
 // The tileset's deepest zoom; Mapbox scales it up past that.
 const SEA_MAX_ZOOM = 10
-const SEA_COARSE_MAX_ZOOM = 2
 const COAST_LAYER = 'field-fill-coast'
 const LABEL_LAYERS = [
   'field-fill-label-country',
@@ -92,11 +90,9 @@ const LABEL_SLOT = 'top'
 // where you are; a scatter of villages over the colour just adds noise.
 const MINOR_LABEL_MIN_ZOOM = 7
 const REBUILD_DEBOUNCE_MS = 60
-// u_box that clips nothing.
-const NO_BOX: Box = [2, 2, 2, 2]
-
-/** Mercator x0, y0, x1, y1. */
-type Box = [number, number, number, number]
+// Loaded detailed tiles the stand-in is cut away from, at most (more is a
+// transient mix of zoom levels; the rest just keep the stand-in a moment).
+const MAX_TILES = 64
 
 const VERTEX = `
 attribute vec2 a_pos;
@@ -120,14 +116,19 @@ uniform float u_maskOnly;
 uniform vec3 u_grid;
 // grid width, height
 uniform vec2 u_size;
-// Pixels inside are skipped: the coarse shapes leave the area the detailed
-// ones cover to them.
-uniform vec4 u_box;
+// Mercator x0, y0, x1, y1 of the loaded detailed tiles: the stand-in
+// leaves them to the detailed shapes.
+uniform vec4 u_tiles[${MAX_TILES}];
+uniform int u_tileCount;
 varying vec2 v_merc;
 const float PI = 3.141592653589793;
 void main() {
-  if (all(greaterThan(v_merc, u_box.xy)) && all(lessThan(v_merc, u_box.zw))) {
-    discard;
+  for (int i = 0; i < ${MAX_TILES}; i++) {
+    if (i >= u_tileCount) break;
+    vec4 t = u_tiles[i];
+    if (all(greaterThan(v_merc, t.xy)) && all(lessThan(v_merc, t.zw))) {
+      discard;
+    }
   }
   float lon = v_merc.x * 360.0 - 180.0;
   // Inverse Web Mercator (GLSL ES 1.0 has no sinh).
@@ -198,36 +199,72 @@ interface Geometry {
   coarseCount: number
   // Built when every detailed tile in view had loaded.
   complete: boolean
-  // Where the detailed shapes are.
-  box: Box
+  // Where the stand-in is cut away, as MAX_TILES Mercator boxes (tileCount
+  // used): the view, if complete (its all-land tiles included), and each
+  // loaded detailed tile.
+  tiles: Float32Array
+  tileCount: number
 }
 
-/** Every detailed sea tile the view needs has loaded. */
+type Box = [number, number, number, number]
+
+/**
+ * Every detailed sea tile the view needs has loaded. Not while the camera
+ * moves: Mapbox's answer flickers then, frame to frame.
+ */
 function seaLoaded(map: mapboxgl.Map): boolean {
-  return !map.getSource(SEA_SOURCE) || map.isSourceLoaded(SEA_SOURCE)
+  if (!map.getSource(SEA_SOURCE)) return true
+  return !map.isMoving() && map.isSourceLoaded(SEA_SOURCE)
 }
 
-/** Mercator box around the tiles the features came from. */
-function tileBounds(features: mapboxgl.GeoJSONFeature[]): Box {
-  const box: Box = [Infinity, Infinity, -Infinity, -Infinity]
+/** The view as Mercator boxes in the first world copy (two across ±180°). */
+function viewBoxes(map: mapboxgl.Map): Box[] {
+  const b = map.getBounds()
+  if (!b) return []
+  let x0 = mercX(b.getWest())
+  let x1 = mercX(b.getEast())
+  const y0 = mercY(b.getNorth())
+  const y1 = mercY(b.getSouth())
+  if (x1 - x0 >= 1) return [[-1, y0, 2, y1]]
+  const k = Math.floor(x0)
+  x0 -= k
+  x1 -= k
+  return [
+    [x0, y0, x1, y1],
+    [x0 - 1, y0, x1 - 1, y1],
+  ]
+}
+
+/** `first`, then the distinct tiles the features came from, as boxes. */
+function cutBoxes(
+  first: Box[],
+  features: mapboxgl.GeoJSONFeature[]
+): { tiles: Float32Array; tileCount: number } {
+  const tiles = new Float32Array(MAX_TILES * 4)
+  let count = 0
+  for (const box of first) tiles.set(box, count++ * 4)
+  const seen = new Set<string>()
   for (const f of features) {
+    if (count >= MAX_TILES) break
     const t = (f as { tile?: { z: number; x: number; y: number } }).tile
     if (!t) continue
+    const key = `${t.z}/${t.x}/${t.y}`
+    if (seen.has(key)) continue
+    seen.add(key)
     const n = 2 ** t.z
-    box[0] = Math.min(box[0], t.x / n)
-    box[1] = Math.min(box[1], t.y / n)
-    box[2] = Math.max(box[2], (t.x + 1) / n)
-    box[3] = Math.max(box[3], (t.y + 1) / n)
+    tiles.set([t.x / n, t.y / n, (t.x + 1) / n, (t.y + 1) / n], count++ * 4)
   }
-  return box[0] === Infinity ? NO_BOX : box
+  return { tiles, tileCount: count }
 }
 
-/** The sea shapes of every loaded tile, triangulated around `origin`. */
-function waterGeometry(map: mapboxgl.Map): Geometry {
-  const query = (source: string): mapboxgl.GeoJSONFeature[] =>
-    map.getSource(source)
-      ? map.querySourceFeatures(source, { sourceLayer: SEA_SOURCE_LAYER })
-      : []
+/**
+ * The world outline, then the sea shapes of every loaded tile, triangulated
+ * around `origin`.
+ */
+function waterGeometry(
+  map: mapboxgl.Map,
+  outline: SeaOutline | null
+): Geometry {
   const c = map.getCenter()
   const origin: [number, number] = [mercX(c.lng), mercY(c.lat)]
   const vertices: number[] = []
@@ -254,22 +291,36 @@ function waterGeometry(map: mapboxgl.Map): Geometry {
       else if (g.type === 'MultiPolygon') g.coordinates.forEach(addPolygon)
     }
   }
-  // The coarse shapes stand in, outside the loaded detailed tiles, only
-  // while tiles load (decided per frame, in draw): within a loaded tile the
-  // detailed shapes are the whole truth, land included (a coarse outline
-  // there coloured a town).
-  const detailed = query(SEA_SOURCE)
-  addAll(query(SEA_COARSE_SOURCE))
+  // The outline stands in where the detailed tiles haven't loaded: within a
+  // loaded tile, or a view whose tiles all had, the detailed shapes are the
+  // whole truth, land included (the outline there coloured a town).
+  const detailed = map.getSource(SEA_SOURCE)
+    ? map.querySourceFeatures(SEA_SOURCE, { sourceLayer: SEA_SOURCE_LAYER })
+    : []
+  if (outline) {
+    for (let i = 0; i < outline.vertices.length; i += 2) {
+      vertices.push(
+        outline.vertices[i] - origin[0],
+        outline.vertices[i + 1] - origin[1]
+      )
+    }
+    for (const i of outline.indices) indices.push(i)
+  }
   const coarseCount = indices.length
-  const box = detailed.length ? tileBounds(detailed) : NO_BOX
+  const complete = seaLoaded(map)
+  const { tiles, tileCount } = cutBoxes(
+    complete ? viewBoxes(map) : [],
+    detailed
+  )
   addAll(detailed)
   return {
     vertices: new Float32Array(vertices),
     indices: new Uint32Array(indices),
     origin,
     coarseCount,
-    complete: seaLoaded(map),
-    box,
+    complete,
+    tiles,
+    tileCount,
   }
 }
 
@@ -280,7 +331,8 @@ const WORLD: Geometry = {
   origin: [0, 0],
   coarseCount: 0,
   complete: true,
-  box: NO_BOX,
+  tiles: new Float32Array(MAX_TILES * 4),
+  tileCount: 0,
 }
 
 /** The custom layer itself: GL resources and drawing. */
@@ -306,6 +358,7 @@ class GpuFill implements mapboxgl.CustomLayerInterface {
   private geometry: Geometry | null
   private drawn: Geometry | null = null
   private rebuildTimer: ReturnType<typeof setTimeout> | null = null
+  private outline: SeaOutline | null = null
   // The two frames as texture data; front is shown, the other fades in.
   private data: (Uint8Array | null)[] = [null, null]
   private uploaded = [false, false]
@@ -360,7 +413,8 @@ class GpuFill implements mapboxgl.CustomLayerInterface {
       'u_maskOnly',
       'u_grid',
       'u_size',
-      'u_box',
+      'u_tiles',
+      'u_tileCount',
     ]) {
       this.loc[name] = gl.getUniformLocation(program, name)
     }
@@ -407,6 +461,10 @@ class GpuFill implements mapboxgl.CustomLayerInterface {
       map.on('moveend', this.scheduleRebuild)
       map.on('idle', this.onIdle)
       this.scheduleRebuild()
+      void loadSeaOutline().then((outline) => {
+        this.outline = outline
+        this.scheduleRebuild()
+      })
     }
   }
 
@@ -438,8 +496,7 @@ class GpuFill implements mapboxgl.CustomLayerInterface {
   }
 
   private onSourceData = (e: mapboxgl.MapSourceDataEvent): void => {
-    const sea = e.sourceId === SEA_SOURCE || e.sourceId === SEA_COARSE_SOURCE
-    if (sea && e.tile) {
+    if (e.sourceId === SEA_SOURCE && e.tile) {
       this.scheduleRebuild()
     }
   }
@@ -448,7 +505,7 @@ class GpuFill implements mapboxgl.CustomLayerInterface {
     if (this.rebuildTimer) clearTimeout(this.rebuildTimer)
     this.rebuildTimer = setTimeout(() => {
       if (!this.map) return
-      this.geometry = waterGeometry(this.map)
+      this.geometry = waterGeometry(this.map, this.outline)
       this.map.triggerRepaint()
     }, REBUILD_DEBOUNCE_MS)
   }
@@ -581,7 +638,11 @@ class GpuFill implements mapboxgl.CustomLayerInterface {
     gl.uniform2f(this.loc.u_size, width, height)
     gl.uniform1f(this.loc.u_mix, mixValue)
     gl.uniform1f(this.loc.u_maskOnly, maskOnly ? 1 : 0)
-    const bind = (unit: number, tex: WebGLTexture | null, name: string): void => {
+    const bind = (
+      unit: number,
+      tex: WebGLTexture | null,
+      name: string
+    ): void => {
       gl.activeTexture(gl.TEXTURE0 + unit)
       gl.bindTexture(gl.TEXTURE_2D, tex)
       gl.uniform1i(this.loc[name], unit)
@@ -600,19 +661,33 @@ class GpuFill implements mapboxgl.CustomLayerInterface {
     const first = bounds ? Math.floor(mercX(bounds.getWest())) : 0
     const last = bounds ? Math.floor(mercX(bounds.getEast())) : 0
     const total = geometry.indices.length
-    // Checked each frame, as a zoom-out shows new sea before any tile
-    // event says so; and kept until the shapes are rebuilt from the loaded
-    // tiles, or the newly loaded sea would show nothing for a moment.
-    const standIn = !geometry.complete || !seaLoaded(map)
     for (let copy = first; copy <= last; copy++) {
-      const translate = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ox + copy, oy, 0, 1]
+      const translate = [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        ox + copy,
+        oy,
+        0,
+        1,
+      ]
       gl.uniformMatrix4fv(this.loc.u_matrix, false, multiply(matrix, translate))
       // The coarse stand-ins outside the detailed area, then the detailed.
-      if (geometry.coarseCount && standIn) {
-        gl.uniform4f(this.loc.u_box, ...geometry.box)
+      if (geometry.coarseCount) {
+        gl.uniform4fv(this.loc.u_tiles, geometry.tiles)
+        gl.uniform1i(this.loc.u_tileCount, geometry.tileCount)
         gl.drawElements(gl.TRIANGLES, geometry.coarseCount, gl.UNSIGNED_INT, 0)
       }
-      gl.uniform4f(this.loc.u_box, ...NO_BOX)
+      gl.uniform1i(this.loc.u_tileCount, 0)
       gl.drawElements(
         gl.TRIANGLES,
         total - geometry.coarseCount,
@@ -644,12 +719,7 @@ export class FieldFill {
     this.spec = spec
     this.rampTop = style.colorStops[style.colorStops.length - 1][0]
     const clip = style.clipToWater !== false
-    this.gpu = new GpuFill(
-      spec,
-      style.colorStops,
-      clip,
-      style.slot ?? 'bottom'
-    )
+    this.gpu = new GpuFill(spec, style.colorStops, clip, style.slot ?? 'bottom')
     this.waterMask = clip ? this.gpu : null
     map.on('style.load', this.onStyleLoad)
     this.install()
@@ -684,16 +754,10 @@ export class FieldFill {
     this.map.off('style.load', this.onStyleLoad)
     this.restoreBasemapLabels()
     try {
-      for (const id of [
-        ...LABEL_LAYERS,
-        COAST_LAYER,
-        GPU_LAYER,
-        SEA_LOADER,
-        SEA_COARSE_LOADER,
-      ]) {
+      for (const id of [...LABEL_LAYERS, COAST_LAYER, GPU_LAYER, SEA_LOADER]) {
         if (this.map.getLayer(id)) this.map.removeLayer(id)
       }
-      for (const id of [WATER_SOURCE, SEA_SOURCE, SEA_COARSE_SOURCE]) {
+      for (const id of [WATER_SOURCE, SEA_SOURCE]) {
         if (this.map.getSource(id)) this.map.removeSource(id)
       }
     } catch {
@@ -729,24 +793,22 @@ export class FieldFill {
       this.hideBasemapLabels(basemap.id)
       // The sea tiles load only while a layer uses them: one that draws
       // nothing keeps them coming.
-      const loader = (source: string, id: string, maxzoom: number): void => {
-        if (!map.getSource(source)) {
-          map.addSource(source, { type: 'vector', tiles: [seaTileUrl()], maxzoom })
-        }
-        if (!map.getLayer(id)) {
-          map.addLayer({
-            id,
-            type: 'fill',
-            source,
-            'source-layer': SEA_SOURCE_LAYER,
-            slot,
-            paint: { 'fill-opacity': 0 },
-          })
-        }
+      if (clip && !map.getSource(SEA_SOURCE)) {
+        map.addSource(SEA_SOURCE, {
+          type: 'vector',
+          tiles: [seaTileUrl()],
+          maxzoom: SEA_MAX_ZOOM,
+        })
       }
-      if (clip) {
-        loader(SEA_SOURCE, SEA_LOADER, SEA_MAX_ZOOM)
-        loader(SEA_COARSE_SOURCE, SEA_COARSE_LOADER, SEA_COARSE_MAX_ZOOM)
+      if (clip && !map.getLayer(SEA_LOADER)) {
+        map.addLayer({
+          id: SEA_LOADER,
+          type: 'fill',
+          source: SEA_SOURCE,
+          'source-layer': SEA_SOURCE_LAYER,
+          slot,
+          paint: { 'fill-opacity': 0 },
+        })
       }
       if (!map.getLayer(GPU_LAYER)) map.addLayer(this.gpu)
       const coast = this.style.coastline

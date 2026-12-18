@@ -40,11 +40,13 @@ async function api(path, init) {
   const sep = path.includes('?') ? '&' : '?'
   const res = await fetch(`${API}${path}${sep}access_token=${token}`, init)
   const body = await res.text()
-  if (!res.ok) throw new Error(`${init?.method ?? 'GET'} ${path}: ${res.status} ${body}`)
+  if (!res.ok)
+    throw new Error(`${init?.method ?? 'GET'} ${path}: ${res.status} ${body}`)
   return JSON.parse(body)
 }
 
-const hmac = (key, data) => crypto.createHmac('sha256', key).update(data).digest()
+const hmac = (key, data) =>
+  crypto.createHmac('sha256', key).update(data).digest()
 const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex')
 
 /**
@@ -76,10 +78,15 @@ async function putToS3(creds, file) {
     'UNSIGNED-PAYLOAD',
   ].join('\n')
   const scope = `${day}/${region}/s3/aws4_request`
-  const toSign = ['AWS4-HMAC-SHA256', amzDate, scope, sha256(canonical)].join('\n')
+  const toSign = ['AWS4-HMAC-SHA256', amzDate, scope, sha256(canonical)].join(
+    '\n'
+  )
   let key = hmac(`AWS4${creds.secretAccessKey}`, day)
   for (const part of [region, 's3', 'aws4_request']) key = hmac(key, part)
-  const signature = crypto.createHmac('sha256', key).update(toSign).digest('hex')
+  const signature = crypto
+    .createHmac('sha256', key)
+    .update(toSign)
+    .digest('hex')
   await new Promise((resolve, reject) => {
     const req = https.request(
       {
