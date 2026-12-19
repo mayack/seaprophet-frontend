@@ -3,6 +3,9 @@
 @import 'shadcn/tailwind.css';
 
 @custom-variant dark (&:is([data-theme="dark"] *));
+/* A hovering mouse or trackpad, as tooltips test for (lib/pointerCapabilities):
+   for controls only a mouse needs, such as carousel arrows. */
+@custom-variant mouse (@media (hover: hover) and (pointer: fine));
 
 @theme {
   --text-3xs: 0.5rem;

@@ -14,6 +14,7 @@ import {
 } from '@/contexts/NowConditionsContext'
 import { useUser } from '@/contexts/UserContext'
 import { normalizeUserUnits } from '@/constants/units'
+import { NO_TOUCH_QUERY } from '@/lib/pointerCapabilities'
 
 interface SpotsNearbyProps {
   spots: SpotSummary[]
@@ -43,9 +44,10 @@ export function SpotsNearby({
   const [emblaRef, emblaApi] = useEmblaCarousel({
     align: 'start',
     containScroll: 'keepSnaps',
-    // A mouse scrolls with the arrows; only a finger drags the strip.
+    // A mouse scrolls with the arrows; a finger drags the strip, so dragging
+    // only stops where there's no touchscreen at all.
     breakpoints: {
-      '(pointer: fine)': { watchDrag: false },
+      [NO_TOUCH_QUERY]: { watchDrag: false },
     },
   })
   const [canPrev, setCanPrev] = useState(false)
@@ -78,7 +80,7 @@ export function SpotsNearby({
       <div className="mb-0.5 flex min-h-6 items-center justify-between px-4 sm:mb-2 sm:px-6">
         <h2 className="grow text-sm font-semibold sm:text-base">{title}</h2>
         {spots.length > 0 && showControls && (
-          <div className="hidden shrink-0 rounded-md bg-background shadow-xs ring-1 ring-border pointer-fine:flex dark:bg-transparent">
+          <div className="hidden shrink-0 rounded-md bg-background shadow-xs ring-1 ring-border dark:bg-transparent mouse:flex">
             <Button
               variant="outline"
               size="icon-xs"

@@ -5,6 +5,7 @@ import type { SpotSummary } from '@/api/sargo/interfaces/spot'
 import type { UserUnits } from '@/api/sargo/interfaces/user'
 import { SpotSummaryCard } from '@/components/spot/SpotSummaryCard'
 import { Button } from '@/components/ui/button'
+import { NO_TOUCH_QUERY } from '@/lib/pointerCapabilities'
 import { cn } from '@/lib/utils'
 import useEmblaCarousel from 'embla-carousel-react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
@@ -63,9 +64,10 @@ export function ViewportSpotsCarousel({
     align: 'start',
     containScroll: 'keepSnaps',
     slidesToScroll: 1,
-    // A mouse scrolls with the arrows; only a finger drags the strip.
+    // A mouse scrolls with the arrows; a finger drags the strip, so dragging
+    // only stops where there's no touchscreen at all.
     breakpoints: {
-      '(pointer: fine)': { watchDrag: false },
+      [NO_TOUCH_QUERY]: { watchDrag: false },
     },
   })
   const [canPrev, setCanPrev] = useState(false)
@@ -116,8 +118,8 @@ export function ViewportSpotsCarousel({
       {/* With a mouse the arrows' row always takes its room, the arrows hidden
           when every card fits, so the strip's height (and the layers bar
           above it) doesn't jump as spots come and go. A touch screen swipes
-          the strip instead, so it gets no arrows. */}
-      <div className="hidden justify-end px-4 pointer-fine:flex">
+          the strip instead, so it gets no arrows; a touch laptop gets both. */}
+      <div className="hidden justify-end px-4 mouse:flex">
         <div
           className={cn(
             'flex rounded-md shadow-sm ring-1 ring-foreground/10',
