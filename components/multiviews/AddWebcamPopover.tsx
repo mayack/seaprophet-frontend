@@ -72,7 +72,9 @@ export function AddWebcamPopover({
         }
       >
         <Plus />
-        Add
+        {/* The header's button drops the word on a narrow screen, where the
+            name needs the room: the + and the count say enough. */}
+        <span className={cn(!inEmptyState && 'max-sm:hidden')}>Add</span>
         {!inEmptyState && (
           <Badge
             variant="secondary"

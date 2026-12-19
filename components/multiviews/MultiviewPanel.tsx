@@ -167,7 +167,9 @@ function MultiviewPanelContent({
         </DialogTitle>
         {isRenaming ? (
           <form
-            className="w-60 min-w-0"
+            // The whole row on a phone, where the buttons beside it hide
+            // while renaming; a fixed width from sm up, where they stay.
+            className="min-w-0 max-sm:flex-1 sm:w-60"
             onSubmit={(event) => void handleRename(event)}
             onBlur={handleRenameBlur}
             onKeyDown={(event) => {
