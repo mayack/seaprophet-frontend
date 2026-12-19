@@ -1,6 +1,6 @@
 'use client'
 
-import React from 'react'
+import React, { useRef } from 'react'
 import { LayoutGrid } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -17,7 +17,9 @@ import { CONFIG } from '@/constants/config'
 
 /**
  * Names a new multiview, from the Multiview menu's +. Nothing is made until
- * it's submitted. Centred, like the app's other dialogs.
+ * it's submitted. Opens like the account settings' dialogs: centred, with
+ * focus in the field but no keyboard on a phone until it's tapped, when iOS
+ * scrolls to the field itself.
  */
 export function NewMultiviewDialog({
   open,
@@ -26,7 +28,6 @@ export function NewMultiviewDialog({
   onNameChange,
   onSubmit,
   isSaving,
-  inputRef,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -34,10 +35,8 @@ export function NewMultiviewDialog({
   onNameChange: (name: string) => void
   onSubmit: (event: React.FormEvent) => void
   isSaving: boolean
-  /** The name field: focused by the + itself, in the tap, so iOS raises the
-   *  keyboard (it won't for a focus that comes later). */
-  inputRef: React.RefObject<HTMLInputElement | null>
 }): React.JSX.Element {
+  const inputRef = useRef<HTMLInputElement>(null)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent initialFocus={inputRef} className="gap-4">
@@ -55,8 +54,10 @@ export function NewMultiviewDialog({
             value={name}
             onChange={(event) => onNameChange(event.target.value)}
             maxLength={CONFIG.multiviews.nameMaxLength}
-            placeholder="Name"
-            aria-label="Multiview name"
+            // No "name" in the placeholder or label: Safari ignores
+            // autoComplete="off" there and offers to AutoFill a contact.
+            placeholder="e.g. Ericeira breaks"
+            aria-label="Multiview"
             autoComplete="off"
             enterKeyHint="done"
           />

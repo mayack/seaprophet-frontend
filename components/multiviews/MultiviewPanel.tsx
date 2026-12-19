@@ -186,7 +186,8 @@ function MultiviewPanelContent({
                 autoFocus
                 value={draft}
                 maxLength={nameMaxLength}
-                aria-label="Multiview name"
+                // Not "name": Safari would offer to AutoFill a contact.
+                aria-label="Multiview"
                 autoComplete="off"
                 className="h-full px-2 font-semibold"
                 onFocus={(event) => event.currentTarget.select()}

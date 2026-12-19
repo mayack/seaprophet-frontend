@@ -1,7 +1,6 @@
 'use client'
 
-import React, { useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
+import React, { useState } from 'react'
 import { LayoutGrid, Plus } from 'lucide-react'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -57,7 +56,6 @@ export function MultiviewsMenu(): React.JSX.Element {
   const [name, setName] = useState('')
   // The name dialog (the menu's +), and its field.
   const [newOpen, setNewOpen] = useState(false)
-  const newNameRef = useRef<HTMLInputElement>(null)
 
   const multiview = multiviews.find((m) => m.id === multiviewId) ?? null
   const canCreate = multiviews.length < CONFIG.multiviews.maxMultiviews
@@ -81,14 +79,10 @@ export function MultiviewsMenu(): React.JSX.Element {
 
   // The menu's +: it asks for the name in a dialog rather than a field in
   // the menu (on a phone, a keyboard rising under a popover is awkward), and
-  // the multiview is only made once that's submitted (handleCreate). Opened
-  // and focused in the click itself, so iOS raises the keyboard.
+  // the multiview is only made once that's submitted (handleCreate).
   const openNewDialog = (): void => {
-    flushSync(() => {
-      setMenuOpen(false)
-      setNewOpen(true)
-    })
-    newNameRef.current?.focus({ preventScroll: true })
+    setMenuOpen(false)
+    setNewOpen(true)
   }
 
   return (
@@ -210,7 +204,6 @@ export function MultiviewsMenu(): React.JSX.Element {
         onNameChange={setName}
         onSubmit={(event) => void handleCreate(event)}
         isSaving={isSaving}
-        inputRef={newNameRef}
       />
     </>
   )
