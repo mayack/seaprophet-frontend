@@ -94,7 +94,8 @@ export function LayersBar({
           size="icon-circle-sm"
           onClick={() => setActiveLayer(null)}
           aria-label="Close layers"
-          className="shrink-0"
+          // Muted like the spot panel's close X (SpotPanelHeader).
+          className="shrink-0 text-muted-foreground"
         >
           <X />
         </Button>
