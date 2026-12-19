@@ -28,6 +28,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { NO_ROW_HIGHLIGHTED, openedByKeyboard } from '@/lib/menuHighlight'
 import { CONFIG } from '@/constants/config'
 import { BetaBadge, TooltipBetaBadge } from '@/components/common/BetaBadge'
 import { useMultiviews } from '@/hooks/useMultiviews'
@@ -50,6 +51,9 @@ function newMultiviewId(): string {
 export function MultiviewsMenu(): React.JSX.Element {
   const { multiviews, isSaving, mutate } = useMultiviews()
   const [menuOpen, setMenuOpen] = useState(false)
+  // Opened from the keyboard: the first row starts highlighted, as the
+  // account menu's does; with a mouse or a tap, none.
+  const [keyboardOpen, setKeyboardOpen] = useState(false)
   const [panelOpen, setPanelOpen] = useState(false)
   // Kept after closing so the panel still has content while it animates out.
   const [multiviewId, setMultiviewId] = useState<string | null>(null)
@@ -87,7 +91,13 @@ export function MultiviewsMenu(): React.JSX.Element {
 
   return (
     <>
-      <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+      <Popover
+        open={menuOpen}
+        onOpenChange={(next, details) => {
+          if (next) setKeyboardOpen(openedByKeyboard(details.event))
+          setMenuOpen(next)
+        }}
+      >
         <Tooltip>
           <TooltipTrigger
             render={
@@ -155,18 +165,20 @@ export function MultiviewsMenu(): React.JSX.Element {
               </EmptyHeader>
             </Empty>
           ) : (
-            // Focusable, as there's no search field to take the arrow keys. It
-            // comes first, so opening the menu lands here and not in the name
-            // field below. The highlighted row stands in for a focus ring.
+            // Focusable, as there's no search field to take the arrow keys.
+            // The highlighted row stands in for a focus ring.
             <Command
               shouldFilter={false}
+              defaultValue={keyboardOpen ? undefined : NO_ROW_HIGHLIGHTED}
               tabIndex={0}
               label="Multiviews"
               className="h-auto p-0 outline-none"
             >
+              {/* pb-2.5: the gap Favorites gets from its heading's pb-0.5
+                  and the first country row's mt-2. */}
               <div
                 role="presentation"
-                className="flex items-center gap-1.5 px-4 pt-4 pb-0.5 text-sm font-semibold"
+                className="flex items-center gap-1.5 px-4 pt-4 pb-2.5 text-sm font-semibold"
               >
                 <LayoutGrid strokeWidth={2} className="size-4" aria-hidden />
                 Multiview

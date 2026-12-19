@@ -21,6 +21,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { getHotkeyModifier, isEditableTarget } from '@/lib/hotkeys'
+import { holdKeyboardWithProxy } from '@/lib/keyboardProxy'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useSpotNavigation } from '@/hooks/useSpotNavigation'
 import { useVisualViewport } from '@/hooks/useVisualViewport'
@@ -158,6 +159,9 @@ export function SearchSpots({
   const searchTriggerRef = useRef<HTMLButtonElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const openedAtRef = useRef(0)
+  // The hidden input holding the keyboard up from the tap until the search
+  // field has focus (lib/keyboardProxy).
+  const releaseProxyRef = useRef<(() => void) | null>(null)
   const {
     query,
     onInputValueChange,
@@ -207,6 +211,8 @@ export function SearchSpots({
   const openSearch = useCallback((fromTouch = false): void => {
     openedAtRef.current = Date.now()
     if (fromTouch) {
+      releaseProxyRef.current?.()
+      releaseProxyRef.current = holdKeyboardWithProxy()
       flushSync(() => setOpen(true))
       searchInputRef.current?.focus({ preventScroll: true })
       return
@@ -248,6 +254,38 @@ export function SearchSpots({
     window.addEventListener('keydown', onKeyDown)
     return (): void => window.removeEventListener('keydown', onKeyDown)
   }, [openSearch])
+
+  // Once open, make sure the field has focus (the tap's focus can miss it, the
+  // dialog not being ready), then drop the proxy: focus going field to field
+  // keeps the iOS keyboard up. Again when the open animation ends, in case
+  // something took focus in between.
+  const focusSearchField = useCallback((): void => {
+    const input = searchInputRef.current
+    if (input && document.activeElement !== input) {
+      input.focus({ preventScroll: true })
+    }
+    if (document.activeElement === input) {
+      releaseProxyRef.current?.()
+      releaseProxyRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!open) {
+      releaseProxyRef.current?.()
+      releaseProxyRef.current = null
+      return undefined
+    }
+    const frame = requestAnimationFrame(focusSearchField)
+    return (): void => cancelAnimationFrame(frame)
+  }, [open, focusSearchField])
+
+  useEffect(
+    () => (): void => {
+      releaseProxyRef.current?.()
+    },
+    []
+  )
 
   const handleOpenChange = useCallback(
     (next: boolean, eventDetails: DialogRoot.ChangeEventDetails): void => {
@@ -311,6 +349,9 @@ export function SearchSpots({
       <CommandDialog
         open={open}
         onOpenChange={handleOpenChange}
+        onOpenChangeComplete={(isOpen) => {
+          if (isOpen) focusSearchField()
+        }}
         title="Search spots"
         description="Search for a surf spot by name"
         showCloseButton

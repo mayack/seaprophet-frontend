@@ -37,6 +37,7 @@ import {
   type SpotSearchRow,
   useFavoriteRows,
 } from '@/components/spot/SearchSpots/useSpotSearch'
+import { NO_ROW_HIGHLIGHTED, openedByKeyboard } from '@/lib/menuHighlight'
 import { cn } from '@/lib/utils'
 
 // The menu lines up with the account pill's right edge, not the heart's, so on
@@ -56,6 +57,9 @@ export function FavoritesMenu(): React.JSX.Element {
   const { toggle, togglingId } = useToggleFavorite()
   const favoriteRows = useFavoriteRows()
   const [open, setOpen] = useState(false)
+  // Opened from the keyboard: the first row starts highlighted, as the
+  // account menu's does; with a mouse or a tap, none.
+  const [keyboardOpen, setKeyboardOpen] = useState(false)
 
   const [prevPathname, setPrevPathname] = useState(pathname)
   if (prevPathname !== pathname) {
@@ -147,7 +151,13 @@ export function FavoritesMenu(): React.JSX.Element {
   }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next, details) => {
+        if (next) setKeyboardOpen(openedByKeyboard(details.event))
+        setOpen(next)
+      }}
+    >
       <Tooltip>
         <TooltipTrigger
           render={
@@ -197,7 +207,11 @@ export function FavoritesMenu(): React.JSX.Element {
             </EmptyHeader>
           </Empty>
         ) : (
-          <Command shouldFilter={false} className="p-0">
+          <Command
+            shouldFilter={false}
+            defaultValue={keyboardOpen ? undefined : NO_ROW_HIGHLIGHTED}
+            className="p-0"
+          >
             <div
               role="presentation"
               className="flex items-center gap-1.5 px-4 pt-4 pb-0.5 text-sm font-semibold text-foreground"
