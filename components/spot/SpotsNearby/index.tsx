@@ -7,7 +7,6 @@ import useEmblaCarousel from 'embla-carousel-react'
 import { Button } from '@/components/ui/button'
 import { useSpotNavigation } from '@/hooks/useSpotNavigation'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { SPOT_PANEL } from '@/constants/spotPanel'
 import { SpotSummaryCard } from '@/components/spot/SpotSummaryCard'
 import {
   useNowConditions,
@@ -44,8 +43,9 @@ export function SpotsNearby({
   const [emblaRef, emblaApi] = useEmblaCarousel({
     align: 'start',
     containScroll: 'keepSnaps',
+    // A mouse scrolls with the arrows; only a finger drags the strip.
     breakpoints: {
-      [`(min-width: ${SPOT_PANEL.breakpoints.sm}px)`]: { watchDrag: false },
+      '(pointer: fine)': { watchDrag: false },
     },
   })
   const [canPrev, setCanPrev] = useState(false)
@@ -78,7 +78,7 @@ export function SpotsNearby({
       <div className="mb-0.5 flex min-h-6 items-center justify-between px-4 sm:mb-2 sm:px-6">
         <h2 className="grow text-sm font-semibold sm:text-base">{title}</h2>
         {spots.length > 0 && showControls && (
-          <div className="hidden shrink-0 rounded-md bg-background shadow-xs ring-1 ring-border sm:flex dark:bg-transparent">
+          <div className="hidden shrink-0 rounded-md bg-background shadow-xs ring-1 ring-border pointer-fine:flex dark:bg-transparent">
             <Button
               variant="outline"
               size="icon-xs"

@@ -42,7 +42,8 @@ export function MapControls({
     <div className="absolute top-4 left-4 flex flex-col items-start gap-3">
       <SearchSpots />
       <div className="flex w-full flex-col items-center gap-y-3">
-        <MapControlGroup>
+        {/* Touch screens zoom with a pinch, so the buttons only help a mouse. */}
+        <MapControlGroup className="pointer-coarse:hidden">
           <MapControlButton position="top" label="Zoom in" onClick={onZoomIn}>
             <Plus />
           </MapControlButton>

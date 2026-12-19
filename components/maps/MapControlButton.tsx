@@ -9,11 +9,18 @@ import { cn } from '@/lib/utils'
 /** A pair of stacked map buttons, sharing one outline. */
 export function MapControlGroup({
   children,
+  className,
 }: {
   children: React.ReactNode
+  className?: string
 }): React.JSX.Element {
   return (
-    <div className="flex flex-col rounded-md shadow-sm ring-1 ring-foreground/10">
+    <div
+      className={cn(
+        'flex flex-col rounded-md shadow-sm ring-1 ring-foreground/10',
+        className
+      )}
+    >
       {children}
     </div>
   )

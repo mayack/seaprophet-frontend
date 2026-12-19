@@ -38,7 +38,7 @@ export function ViewportSpotsCarousel({
 
   // Let the map stack things above the cards (the layers bar), measured to
   // the cards themselves rather than the strip, so the gap above them is
-  // the same with or without the arrows' row (sm up only).
+  // the same with or without the arrows' row (mouse only).
   useEffect(() => {
     if (!onCardsHeightChange) return undefined
     const root = rootRef.current
@@ -63,8 +63,9 @@ export function ViewportSpotsCarousel({
     align: 'start',
     containScroll: 'keepSnaps',
     slidesToScroll: 1,
+    // A mouse scrolls with the arrows; only a finger drags the strip.
     breakpoints: {
-      '(min-width: 640px)': { watchDrag: false },
+      '(pointer: fine)': { watchDrag: false },
     },
   })
   const [canPrev, setCanPrev] = useState(false)
@@ -112,10 +113,11 @@ export function ViewportSpotsCarousel({
           : 'pointer-events-none opacity-0'
       )}
     >
-      {/* From sm up the arrows' row always takes its room, the arrows hidden
+      {/* With a mouse the arrows' row always takes its room, the arrows hidden
           when every card fits, so the strip's height (and the layers bar
-          above it) doesn't jump as spots come and go. */}
-      <div className="hidden justify-end px-4 sm:flex">
+          above it) doesn't jump as spots come and go. A touch screen swipes
+          the strip instead, so it gets no arrows. */}
+      <div className="hidden justify-end px-4 pointer-fine:flex">
         <div
           className={cn(
             'flex rounded-md shadow-sm ring-1 ring-foreground/10',
