@@ -6,7 +6,11 @@ import {
 } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 
-/** A pair of stacked map buttons, sharing one outline. */
+/**
+ * A pair of stacked map buttons in one pill, styled like the account bar
+ * (MapNavigator) so the right-hand column reads as a set, but slimmer: 32px
+ * across (two 28px buttons, 2px padding) against the bar's 40px.
+ */
 export function MapControlGroup({
   children,
   className,
@@ -17,7 +21,7 @@ export function MapControlGroup({
   return (
     <div
       className={cn(
-        'flex flex-col rounded-md shadow-sm ring-1 ring-foreground/10',
+        'flex flex-col gap-0.5 rounded-full bg-popover p-0.5 shadow-sm ring-1 ring-foreground/10',
         className
       )}
     >
@@ -26,16 +30,14 @@ export function MapControlGroup({
   )
 }
 
-/** One half of a MapControlGroup: an icon button with a tooltip. */
+/** One button in a MapControlGroup: a round icon button with a tooltip. */
 export function MapControlButton({
-  position,
   label,
   tooltip = label,
   disabled,
   onClick,
   children,
 }: {
-  position: 'top' | 'bottom'
   /** Read by screen readers, and the tooltip unless that's given. */
   label: string
   tooltip?: string
@@ -48,23 +50,18 @@ export function MapControlButton({
       <TooltipTrigger
         render={
           <Button
-            variant="elevated"
-            size="icon-sm"
+            variant="ghost"
+            size="icon-circle-sm"
             onClick={onClick}
             disabled={disabled}
             aria-label={label}
-            className={cn(
-              position === 'top'
-                ? 'rounded-t-md rounded-b-none'
-                : 'rounded-t-none rounded-b-md',
-              'shadow-none ring-0'
-            )}
+            className="size-7"
           />
         }
       >
         {children}
       </TooltipTrigger>
-      <TooltipContent side="right" sideOffset={12}>
+      <TooltipContent side="left" sideOffset={12}>
         {tooltip}
       </TooltipContent>
     </Tooltip>

@@ -36,7 +36,7 @@ import { normalizeUserSettings } from '@/lib/userSettings'
 import { cn } from '@/lib/utils'
 import { HomeSpotEditBar } from './HomeSpotEditBar'
 import { LayersBar } from './LayersBar'
-import { MapControls } from './MapControls'
+import { MapControls, MapViewControls } from './MapControls'
 import { syncActiveSpotPinState } from './spotClusters'
 import { useHomeSpotEditing } from './useHomeSpotEditing'
 import { useMapbox } from './useMapbox'
@@ -261,29 +261,47 @@ export function MapNavigator(): React.JSX.Element {
         {!isEditing && (
           <TooltipProvider>
             <MapControls
-              onZoomIn={zoomIn}
-              onZoomOut={zoomOut}
-              locationTrackingEnabled={locationTrackingEnabled}
-              locationState={locationState}
-              retryCount={retryCount}
-              onRecenter={recenterToUser}
-              onRequestLocation={requestUserLocation}
-              onGoHome={goToHomeSpot}
               activeLayer={activeLayer}
               setActiveLayer={setActiveLayer}
               isLoading={isLoading}
             />
 
-            {/* One pill: Multiview, Favorites, then the avatar. The menus open
-                below it, lined up with its right edge (see ALIGN_OFFSET_PX in
-                each menu). */}
-            {userData?.username && (
-              <div className="absolute top-4 right-4 flex flex-row items-center gap-1 rounded-full bg-popover p-1 shadow-sm ring-1 ring-foreground/10">
-                <MultiviewsMenu />
-                <FavoritesMenu />
-                <UserMenu user={userData} />
+            {/* The right-hand column: the account bar, then the buttons that
+                move the map, right edges lined up. */}
+            <div className="absolute top-4 right-4 flex flex-col items-end gap-3">
+              {/* One pill: Multiview, Favorites, then the avatar. The menus
+                  open below it, lined up with its right edge (see
+                  ALIGN_OFFSET_PX in each menu). Twice the column's gap below
+                  it, so it reads apart from the map's buttons. */}
+              {userData?.username && (
+                <div className="mb-3 flex flex-row items-center gap-1 rounded-full bg-popover p-1 shadow-sm ring-1 ring-foreground/10">
+                  <MultiviewsMenu />
+                  <FavoritesMenu />
+                  <UserMenu user={userData} />
+                </div>
+              )}
+              {/* Right edges lined up with the bar's, the same inset from
+                  the screen's edge (right-4). Faded out while a spot is open,
+                  like the nearby spots: the panel or sheet takes over. */}
+              <div
+                inert={isSpotOpen}
+                className={cn(
+                  'flex flex-col gap-3 transition-opacity duration-300 motion-reduce:transition-none',
+                  isSpotOpen && 'pointer-events-none opacity-0'
+                )}
+              >
+                <MapViewControls
+                  onZoomIn={zoomIn}
+                  onZoomOut={zoomOut}
+                  locationTrackingEnabled={locationTrackingEnabled}
+                  locationState={locationState}
+                  retryCount={retryCount}
+                  onRecenter={recenterToUser}
+                  onRequestLocation={requestUserLocation}
+                  onGoHome={goToHomeSpot}
+                />
               </div>
-            )}
+            </div>
           </TooltipProvider>
         )}
 

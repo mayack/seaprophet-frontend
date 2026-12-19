@@ -53,7 +53,6 @@ export function LocateButton({
   return (
     <>
       <MapControlButton
-        position="top"
         label={
           trackingEnabled
             ? getLocationButtonLabel({

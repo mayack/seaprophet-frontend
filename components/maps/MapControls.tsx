@@ -10,30 +10,14 @@ import { MapControlButton, MapControlGroup } from './MapControlButton'
 import type { LocationState } from './utils'
 
 interface MapControlsProps {
-  onZoomIn: () => void
-  onZoomOut: () => void
-  locationTrackingEnabled: boolean
-  locationState: LocationState
-  retryCount: number
-  onRecenter: () => void
-  onRequestLocation: () => void
-  onGoHome: () => void
   activeLayer: MapLayer | null
   setActiveLayer: (layer: MapLayer | null) => void
   /** The spots are still loading. */
   isLoading: boolean
 }
 
-/** The map's left-hand column: search, then the buttons that drive the map. */
+/** The map's left-hand column: search, then the layer toggles. */
 export function MapControls({
-  onZoomIn,
-  onZoomOut,
-  locationTrackingEnabled,
-  locationState,
-  retryCount,
-  onRecenter,
-  onRequestLocation,
-  onGoHome,
   activeLayer,
   setActiveLayer,
   isLoading,
@@ -42,36 +26,6 @@ export function MapControls({
     <div className="absolute top-4 left-4 flex flex-col items-start gap-3">
       <SearchSpots />
       <div className="flex w-full flex-col items-center gap-y-3">
-        {/* Touch screens zoom with a pinch, so the buttons only help a mouse. */}
-        <MapControlGroup className="pointer-coarse:hidden">
-          <MapControlButton position="top" label="Zoom in" onClick={onZoomIn}>
-            <Plus />
-          </MapControlButton>
-          <MapControlButton
-            position="bottom"
-            label="Zoom out"
-            onClick={onZoomOut}
-          >
-            <Minus />
-          </MapControlButton>
-        </MapControlGroup>
-        <MapControlGroup>
-          <LocateButton
-            trackingEnabled={locationTrackingEnabled}
-            locationState={locationState}
-            retryCount={retryCount}
-            onRecenter={onRecenter}
-            onRequestLocation={onRequestLocation}
-          />
-          <MapControlButton
-            position="bottom"
-            label="Go to your home spot"
-            tooltip="Home spot"
-            onClick={onGoHome}
-          >
-            <HouseHeart />
-          </MapControlButton>
-        </MapControlGroup>
         <LayerToggles
           activeLayer={activeLayer}
           setActiveLayer={setActiveLayer}
@@ -86,5 +40,61 @@ export function MapControls({
         )}
       </div>
     </div>
+  )
+}
+
+interface MapViewControlsProps {
+  onZoomIn: () => void
+  onZoomOut: () => void
+  locationTrackingEnabled: boolean
+  locationState: LocationState
+  retryCount: number
+  onRecenter: () => void
+  onRequestLocation: () => void
+  onGoHome: () => void
+}
+
+/**
+ * The buttons that move the map: zoom, then locate and home spot. They sit in
+ * the right-hand column, under the account bar (MapNavigator places them).
+ */
+export function MapViewControls({
+  onZoomIn,
+  onZoomOut,
+  locationTrackingEnabled,
+  locationState,
+  retryCount,
+  onRecenter,
+  onRequestLocation,
+  onGoHome,
+}: MapViewControlsProps): React.JSX.Element {
+  return (
+    <>
+      {/* Touch screens zoom with a pinch, so the buttons only help a mouse. */}
+      <MapControlGroup className="pointer-coarse:hidden">
+        <MapControlButton label="Zoom in" onClick={onZoomIn}>
+          <Plus />
+        </MapControlButton>
+        <MapControlButton label="Zoom out" onClick={onZoomOut}>
+          <Minus />
+        </MapControlButton>
+      </MapControlGroup>
+      <MapControlGroup>
+        <LocateButton
+          trackingEnabled={locationTrackingEnabled}
+          locationState={locationState}
+          retryCount={retryCount}
+          onRecenter={onRecenter}
+          onRequestLocation={onRequestLocation}
+        />
+        <MapControlButton
+          label="Go to your home spot"
+          tooltip="Home spot"
+          onClick={onGoHome}
+        >
+          <HouseHeart />
+        </MapControlButton>
+      </MapControlGroup>
+    </>
   )
 }
