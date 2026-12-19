@@ -21,7 +21,6 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { getHotkeyModifier, isEditableTarget } from '@/lib/hotkeys'
-import { holdKeyboardWithProxy } from '@/lib/keyboardProxy'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useSpotNavigation } from '@/hooks/useSpotNavigation'
 import { useVisualViewport } from '@/hooks/useVisualViewport'
@@ -156,12 +155,8 @@ export function SearchSpots({
   const { openSpot } = useSpotNavigation()
   const [open, setOpen] = useState(false)
   const [hotkeyModifier] = useState(getHotkeyModifier)
-  const searchTriggerRef = useRef<HTMLButtonElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const openedAtRef = useRef(0)
-  // The hidden input holding the keyboard up from the tap until the search
-  // field has focus (lib/keyboardProxy).
-  const releaseProxyRef = useRef<(() => void) | null>(null)
   const {
     query,
     onInputValueChange,
@@ -208,35 +203,19 @@ export function SearchSpots({
         }
       : undefined
 
-  const openSearch = useCallback((fromTouch = false): void => {
+  // A touch screen opens and focuses in the click itself, so iOS raises the
+  // keyboard: it ignores a focus that comes later (base-ui's initialFocus),
+  // leaving the field unfocused. As the new-multiview dialog does, which
+  // works there. A same-tap outside press is ignored (OPEN_DISMISS_GRACE_MS).
+  const openSearch = useCallback((focusNow = false): void => {
     openedAtRef.current = Date.now()
-    if (fromTouch) {
-      releaseProxyRef.current?.()
-      releaseProxyRef.current = holdKeyboardWithProxy()
+    if (focusNow) {
       flushSync(() => setOpen(true))
       searchInputRef.current?.focus({ preventScroll: true })
       return
     }
     setOpen(true)
   }, [])
-
-  // Touch screens: open synchronously on touchend so outside-press dismiss does
-  // not race the open state (see OPEN_DISMISS_GRACE_MS). preventDefault blocks
-  // the synthetic click. Mouse pointers at mobile widths rely on onClick above.
-  useEffect(() => {
-    if (isDesktop) return undefined
-
-    const trigger = searchTriggerRef.current
-    if (!trigger) return undefined
-
-    const onTouchEnd = (event: TouchEvent): void => {
-      event.preventDefault()
-      openSearch(true)
-    }
-
-    trigger.addEventListener('touchend', onTouchEnd, { passive: false })
-    return (): void => trigger.removeEventListener('touchend', onTouchEnd)
-  }, [isDesktop, openSearch])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -254,38 +233,6 @@ export function SearchSpots({
     window.addEventListener('keydown', onKeyDown)
     return (): void => window.removeEventListener('keydown', onKeyDown)
   }, [openSearch])
-
-  // Once open, make sure the field has focus (the tap's focus can miss it, the
-  // dialog not being ready), then drop the proxy: focus going field to field
-  // keeps the iOS keyboard up. Again when the open animation ends, in case
-  // something took focus in between.
-  const focusSearchField = useCallback((): void => {
-    const input = searchInputRef.current
-    if (input && document.activeElement !== input) {
-      input.focus({ preventScroll: true })
-    }
-    if (document.activeElement === input) {
-      releaseProxyRef.current?.()
-      releaseProxyRef.current = null
-    }
-  }, [])
-
-  useEffect(() => {
-    if (!open) {
-      releaseProxyRef.current?.()
-      releaseProxyRef.current = null
-      return undefined
-    }
-    const frame = requestAnimationFrame(focusSearchField)
-    return (): void => cancelAnimationFrame(frame)
-  }, [open, focusSearchField])
-
-  useEffect(
-    () => (): void => {
-      releaseProxyRef.current?.()
-    },
-    []
-  )
 
   const handleOpenChange = useCallback(
     (next: boolean, eventDetails: DialogRoot.ChangeEventDetails): void => {
@@ -321,10 +268,9 @@ export function SearchSpots({
 
   const searchTrigger = (
     <Button
-      ref={searchTriggerRef}
       variant="elevated"
       size="icon-circle"
-      onClick={() => openSearch()}
+      onClick={() => openSearch(!isDesktop)}
       aria-label="Search spots"
       aria-expanded={open}
     >
@@ -349,9 +295,6 @@ export function SearchSpots({
       <CommandDialog
         open={open}
         onOpenChange={handleOpenChange}
-        onOpenChangeComplete={(isOpen) => {
-          if (isOpen) focusSearchField()
-        }}
         title="Search spots"
         description="Search for a surf spot by name"
         showCloseButton
