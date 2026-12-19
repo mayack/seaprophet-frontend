@@ -32,6 +32,29 @@ export const GHOST_CLUSTER_STATE = 'ghostCluster'
  */
 export const QUIET_CLUSTERS = { quietClusters: true } as const
 
+/** Where a zoom-in flight lands, for the one split that plays along with it. */
+interface ClusterFlight {
+  center: [number, number]
+  zoom: number
+  padding: { top?: number; bottom?: number; left?: number; right?: number }
+  durationMs: number
+  startedAt: number
+}
+
+/**
+ * Event data for a zoom-in flight to a spot, in place of QUIET_CLUSTERS.
+ * Instead of animating each clustering level it crosses, the clusters that
+ * hold the landing view split once, straight into the landing level's
+ * markers, over the rest of the flight: the pins burst out as the camera
+ * zooms and settle as it lands. Anything the split can't cover well (a
+ * flight that zooms out first, too many markers) falls back to a quiet one.
+ */
+export function clusterFlight(flight: Omit<ClusterFlight, 'startedAt'>): {
+  clusterFlight: ClusterFlight
+} {
+  return { clusterFlight: { ...flight, startedAt: performance.now() } }
+}
+
 const SPLIT_DURATION_MS = 420
 const MERGE_DURATION_MS = 380
 /** More changing markers than this and the jump is too big to animate well. */
@@ -138,6 +161,19 @@ function trackAt(track: Track, t: number): number {
   return track.from + (track.to - track.from) * track.ease(local)
 }
 
+function inBbox([lng, lat]: LngLat, bbox: GeoJSON.BBox): boolean {
+  return lng >= bbox[0] && lng <= bbox[2] && lat >= bbox[1] && lat <= bbox[3]
+}
+
+function unionBbox(a: GeoJSON.BBox, b: GeoJSON.BBox): GeoJSON.BBox {
+  return [
+    Math.min(a[0], b[0]),
+    Math.min(a[1], b[1]),
+    Math.max(a[2], b[2]),
+    Math.max(a[3], b[3]),
+  ]
+}
+
 function prefersReducedMotion(): boolean {
   return (
     typeof window !== 'undefined' &&
@@ -162,6 +198,8 @@ export class ClusterTransitions {
   private index: Supercluster<SpotPointProperties> | null = null
   /** The cluster zoom GL is (or is about to be) drawing. */
   private shownZoom: number | null = null
+  /** The flight whose split already played: its later levels play nothing. */
+  private flight: ClusterFlight | null = null
 
   private container: HTMLDivElement | null = null
   private ghosts = new Map<string, Ghost>()
@@ -297,6 +335,19 @@ export class ClusterTransitions {
     if (zoom === this.shownZoom) return
     const from = this.shownZoom
     this.shownZoom = zoom
+    const flight =
+      'clusterFlight' in event ? (event.clusterFlight as ClusterFlight) : null
+    if (flight) {
+      if (flight === this.flight) return
+      this.flight = flight
+      // First level this flight crosses: split once, to where it lands. A
+      // flight that dips out first would need a merge and a split; it just
+      // lets GL redraw, as quiet moves do.
+      if (zoom < from) this.stop()
+      else this.startFlight(from, flight)
+      return
+    }
+    this.flight = null
     if ('quietClusters' in event && event.quietClusters) {
       // Also ends an animation already playing, so its copies don't trail
       // behind the flight.
@@ -394,16 +445,151 @@ export class ClusterTransitions {
     }
 
     const splitting = toZoom > fromZoom
-    // Each child is matched to its parent through one of its spots: the
-    // parent is whichever marker on the other side holds that spot.
-    const parents = splitting ? leaving : arriving
-    const children = splitting ? arriving : leaving
+    this.play(
+      leaving,
+      arriving,
+      splitting,
+      splitting ? SPLIT_DURATION_MS : MERGE_DURATION_MS
+    )
+  }
+
+  /**
+   * The split for a zoom-in flight, from the level it starts on straight to
+   * the one it lands on. Only clusters with a child in the landing view
+   * split, and all their children come out, on- or off-screen, so nothing
+   * pops. The levels the flight passes through are hidden for them as well:
+   * GL draws those on the way, and their clusters belong to neither end.
+   */
+  private startFlight(fromZoom: number, flight: ClusterFlight): void {
+    const maxZoom = Math.min(
+      GEOJSON_SOURCE_MAX_ZOOM,
+      this.options.clusterMaxZoom
+    )
+    const toZoom = Math.max(0, Math.min(Math.floor(flight.zoom), maxZoom))
+    if (prefersReducedMotion() || document.hidden || toZoom <= fromZoom) {
+      this.stop()
+      return
+    }
+
+    let leaving: Item[]
+    let arriving: Item[]
+    const passing: Item[] = []
+    try {
+      const landing = this.landingBbox(flight)
+      const bbox = unionBbox(this.paddedBbox(), landing)
+      const oldItems = this.itemsAt(bbox, fromZoom)
+      const newItems = this.itemsAt(bbox, toZoom)
+      const oldKeys = new Set(oldItems.map((item) => item.key))
+      const newKeys = new Set(newItems.map((item) => item.key))
+      const splitting = oldItems.filter((item) => !newKeys.has(item.key))
+      const parentOfSpot = this.parentOfSpot(splitting)
+      const parentOfItem = (item: Item): Item | undefined => {
+        const [spotId] = this.leavesOf(item, 1)
+        return spotId === undefined ? undefined : parentOfSpot.get(spotId)
+      }
+
+      const children = newItems.filter((item) => !oldKeys.has(item.key))
+      const parents = new Set<Item>()
+      for (const child of children) {
+        if (!inBbox(child.lngLat, landing)) continue
+        const parent = parentOfItem(child)
+        if (parent) parents.add(parent)
+      }
+      leaving = [...parents]
+      arriving = children.filter((child) => {
+        const parent = parentOfItem(child)
+        return parent !== undefined && parents.has(parent)
+      })
+
+      for (let zoom = fromZoom + 1; zoom < toZoom; zoom++) {
+        for (const item of this.itemsAt(bbox, zoom)) {
+          if (oldKeys.has(item.key) || newKeys.has(item.key)) continue
+          const parent = parentOfItem(item)
+          if (parent && parents.has(parent)) passing.push(item)
+        }
+      }
+    } catch {
+      this.stop()
+      return
+    }
+
+    if (leaving.length === 0) return
+    if (leaving.length + arriving.length > MAX_GHOSTS) {
+      this.stop()
+      return
+    }
+
+    const remaining = flight.durationMs - (performance.now() - flight.startedAt)
+    this.play(
+      leaving,
+      arriving,
+      true,
+      Math.max(SPLIT_DURATION_MS, remaining),
+      passing
+    )
+  }
+
+  /**
+   * The map's view once a flight lands, in lng/lat: the target sits at the
+   * centre of the padded area, at the landing zoom. Worked out from the
+   * current camera, so it holds for an unrotated, untilted map, as this
+   * one is.
+   */
+  private landingBbox(flight: ClusterFlight): GeoJSON.BBox {
+    const canvas = this.map.getCanvas()
+    const width = canvas.clientWidth || 1
+    const height = canvas.clientHeight || 1
+    const { top = 0, bottom = 0, left = 0, right = 0 } = flight.padding
+    const anchorX = left + (width - left - right) / 2
+    const anchorY = top + (height - top - bottom) / 2
+    const k = 2 ** (this.map.getZoom() - flight.zoom)
+    const target = this.map.project(flight.center)
+    const xs = [-anchorX - VIEWPORT_PAD_PX, width - anchorX + VIEWPORT_PAD_PX]
+    const ys = [-anchorY - VIEWPORT_PAD_PX, height - anchorY + VIEWPORT_PAD_PX]
+    let west = Infinity
+    let south = Infinity
+    let east = -Infinity
+    let north = -Infinity
+    for (const x of xs) {
+      for (const y of ys) {
+        const corner = this.map.unproject([target.x + x * k, target.y + y * k])
+        west = Math.min(west, corner.lng)
+        east = Math.max(east, corner.lng)
+        south = Math.min(south, corner.lat)
+        north = Math.max(north, corner.lat)
+      }
+    }
+    return [west, Math.max(-85, south), east, Math.min(85, north)]
+  }
+
+  /** Each spot held by one of these clusters, to the cluster holding it. */
+  private parentOfSpot(parents: Item[]): Map<number, Item> {
     const parentOfSpot = new Map<number, Item>()
     for (const parent of parents) {
       for (const spotId of this.leavesOf(parent, Infinity)) {
         parentOfSpot.set(spotId, parent)
       }
     }
+    return parentOfSpot
+  }
+
+  /**
+   * Play markers changing: on a split the leaving ones are clusters and the
+   * arriving ones their children, on a merge the other way round. `passing`
+   * are GL features to keep hidden for the length of it without a copy.
+   */
+  private play(
+    leaving: Item[],
+    arriving: Item[],
+    splitting: boolean,
+    durationMs: number,
+    passing: Item[] = []
+  ): void {
+    // Each child is matched to its parent through one of its spots: the
+    // parent is whichever marker on the other side holds that spot.
+    const parents = splitting ? leaving : arriving
+    const children = splitting ? arriving : leaving
+    const parentOfSpot = this.parentOfSpot(parents)
     const parentOf = new Map<string, Item>()
     for (const child of children) {
       const [spotId] = this.leavesOf(child, 1)
@@ -578,10 +764,10 @@ export class ClusterTransitions {
 
     // Hide the GL features the ghosts stand in for, on both sides. Earlier
     // ones stay hidden too: GL may still be showing an older zoom's tiles.
-    for (const item of [...leaving, ...arriving]) this.hide(item)
+    for (const item of [...leaving, ...arriving, ...passing]) this.hide(item)
 
     this.startedAt = performance.now()
-    this.duration = splitting ? SPLIT_DURATION_MS : MERGE_DURATION_MS
+    this.duration = durationMs
     this.finishedAt = null
     this.removeOnNextRender = false
     this.draw(0)

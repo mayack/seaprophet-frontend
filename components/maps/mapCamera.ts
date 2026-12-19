@@ -3,7 +3,7 @@
 import type mapboxgl from 'mapbox-gl'
 import { CONFIG } from '@/constants/config'
 import { isUserCloseToLocation } from './utils'
-import { QUIET_CLUSTERS } from './clusterTransitions'
+import { QUIET_CLUSTERS, clusterFlight } from './clusterTransitions'
 
 type LngLat = [number, number]
 
@@ -275,7 +275,7 @@ export class MapCamera {
   ): void {
     if (needsZoomIn) {
       // Zooming in reads better as a flyTo; a same-zoom pan as an easeTo (less
-      // label churn).
+      // label churn). The clusters it zooms into split along with it.
       this.map.flyTo(
         {
           center,
@@ -285,7 +285,7 @@ export class MapCamera {
           curve: 1,
           essential: true,
         },
-        QUIET_CLUSTERS
+        clusterFlight({ center, zoom, padding, durationMs: SPOT_FLY_MS })
       )
     } else {
       this.map.easeTo(
