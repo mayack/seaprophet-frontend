@@ -1,6 +1,7 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { LayoutGrid, Plus } from 'lucide-react'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -18,13 +19,11 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty'
-import { Input } from '@/components/ui/input'
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
-import { Spinner } from '@/components/ui/spinner'
 import {
   Tooltip,
   TooltipContent,
@@ -34,6 +33,7 @@ import { CONFIG } from '@/constants/config'
 import { BetaBadge, TooltipBetaBadge } from '@/components/common/BetaBadge'
 import { useMultiviews } from '@/hooks/useMultiviews'
 import { MultiviewPanel } from './MultiviewPanel'
+import { NewMultiviewDialog } from './NewMultiviewDialog'
 
 // Lines the menu up with the account pill's right edge, like FavoritesMenu,
 // from one button further left: two size-8 buttons, their gaps (gap-1) and the
@@ -55,13 +55,18 @@ export function MultiviewsMenu(): React.JSX.Element {
   // Kept after closing so the panel still has content while it animates out.
   const [multiviewId, setMultiviewId] = useState<string | null>(null)
   const [name, setName] = useState('')
+  // The name dialog (the menu's +), and its field.
+  const [newOpen, setNewOpen] = useState(false)
+  const newNameRef = useRef<HTMLInputElement>(null)
 
   const multiview = multiviews.find((m) => m.id === multiviewId) ?? null
+  const canCreate = multiviews.length < CONFIG.multiviews.maxMultiviews
 
   const openMultiview = (id: string): void => {
     setMultiviewId(id)
     setPanelOpen(true)
     setMenuOpen(false)
+    setNewOpen(false)
   }
 
   const handleCreate = async (event: React.FormEvent): Promise<void> => {
@@ -72,6 +77,18 @@ export function MultiviewsMenu(): React.JSX.Element {
       setName('')
       openMultiview(id)
     }
+  }
+
+  // The menu's +: it asks for the name in a dialog rather than a field in
+  // the menu (on a phone, a keyboard rising under a popover is awkward), and
+  // the multiview is only made once that's submitted (handleCreate). Opened
+  // and focused in the click itself, so iOS raises the keyboard.
+  const openNewDialog = (): void => {
+    flushSync(() => {
+      setMenuOpen(false)
+      setNewOpen(true)
+    })
+    newNameRef.current?.focus({ preventScroll: true })
   }
 
   return (
@@ -103,8 +120,23 @@ export function MultiviewsMenu(): React.JSX.Element {
           align="end"
           alignOffset={ALIGN_OFFSET_PX}
           sideOffset={12}
-          className="w-72 max-w-[calc(100vw-2rem)] p-0"
+          // Closing for the name dialog, don't hand focus back to the menu's
+          // button: it would pull it from the dialog's field.
+          finalFocus={newOpen ? false : undefined}
+          className="relative w-72 max-w-[calc(100vw-2rem)] p-0"
         >
+          {canCreate && (
+            // Top right, level with the header (or the empty state's top).
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="New multiview"
+              onClick={openNewDialog}
+              className="absolute top-2.5 right-2.5 z-10"
+            >
+              <Plus />
+            </Button>
+          )}
           {multiviews.length === 0 ? (
             <Empty className="px-4 pt-8 pb-5">
               <EmptyHeader className="gap-0.5">
@@ -164,35 +196,21 @@ export function MultiviewsMenu(): React.JSX.Element {
               </CommandList>
             </Command>
           )}
-          {multiviews.length < CONFIG.multiviews.maxMultiviews && (
-            <form
-              onSubmit={(event) => void handleCreate(event)}
-              className="flex gap-2 border-t border-border p-2"
-            >
-              <Input
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                maxLength={CONFIG.multiviews.nameMaxLength}
-                placeholder="New multiview name"
-                aria-label="New multiview name"
-                autoComplete="off"
-              />
-              <Button
-                type="submit"
-                size="icon"
-                aria-label="Create multiview"
-                disabled={isSaving || !name.trim()}
-              >
-                {isSaving ? <Spinner /> : <Plus />}
-              </Button>
-            </form>
-          )}
         </PopoverContent>
       </Popover>
       <MultiviewPanel
         multiview={multiview}
         open={panelOpen && multiview !== null}
         onOpenChange={setPanelOpen}
+      />
+      <NewMultiviewDialog
+        open={newOpen}
+        onOpenChange={setNewOpen}
+        name={name}
+        onNameChange={setName}
+        onSubmit={(event) => void handleCreate(event)}
+        isSaving={isSaving}
+        inputRef={newNameRef}
       />
     </>
   )
