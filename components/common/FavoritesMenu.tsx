@@ -39,11 +39,11 @@ import {
 } from '@/components/spot/SearchSpots/useSpotSearch'
 import { cn } from '@/lib/utils'
 
-// The menu lines up with the avatar's right edge, not the heart's, so on
+// The menu lines up with the account pill's right edge, not the heart's, so on
 // narrow screens it doesn't spill over the map's left-hand controls: the
-// avatar's width (size-10) plus the gap between them (gap-2 in
-// MapNavigator). Negative, because an end-aligned offset counts leftward.
-const ALIGN_OFFSET_PX = -(40 + 8)
+// avatar (size-8), the gap before it (gap-1) and the pill's padding (p-1), all
+// in MapNavigator. Negative, because an end-aligned offset counts leftward.
+const ALIGN_OFFSET_PX = -(32 + 4 + 4)
 
 /**
  * Heart button beside the account avatar. Opens the user's favorite spots,
@@ -154,8 +154,8 @@ export function FavoritesMenu(): React.JSX.Element {
             <PopoverTrigger
               render={
                 <Button
-                  variant="elevated"
-                  size="icon-circle"
+                  variant="ghost"
+                  size="icon-circle-sm"
                   aria-label="Favorites"
                 />
               }

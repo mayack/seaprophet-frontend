@@ -274,15 +274,16 @@ export function MapNavigator(): React.JSX.Element {
               isLoading={isLoading}
             />
 
-            <div className="absolute top-4 right-4 flex flex-row items-center gap-2">
-              {userData?.username && (
-                <>
-                  <MultiviewsMenu />
-                  <FavoritesMenu />
-                </>
-              )}
-              <UserMenu user={userData} />
-            </div>
+            {/* One pill: Multiview, Favorites, then the avatar. The menus open
+                below it, lined up with its right edge (see ALIGN_OFFSET_PX in
+                each menu). */}
+            {userData?.username && (
+              <div className="absolute top-4 right-4 flex flex-row items-center gap-1 rounded-full bg-popover p-1 shadow-sm ring-1 ring-foreground/10">
+                <MultiviewsMenu />
+                <FavoritesMenu />
+                <UserMenu user={userData} />
+              </div>
+            )}
           </TooltipProvider>
         )}
 

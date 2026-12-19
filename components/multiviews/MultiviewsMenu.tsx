@@ -35,9 +35,10 @@ import { BetaBadge, TooltipBetaBadge } from '@/components/common/BetaBadge'
 import { useMultiviews } from '@/hooks/useMultiviews'
 import { MultiviewPanel } from './MultiviewPanel'
 
-// Lines the menu up with the avatar's right edge, like FavoritesMenu, from one
-// button further left: two size-10 buttons and their gaps.
-const ALIGN_OFFSET_PX = -2 * (40 + 8)
+// Lines the menu up with the account pill's right edge, like FavoritesMenu,
+// from one button further left: two size-8 buttons, their gaps (gap-1) and the
+// pill's padding (p-1 in MapNavigator).
+const ALIGN_OFFSET_PX = -(2 * (32 + 4) + 4)
 
 function newMultiviewId(): string {
   return Math.random().toString(36).slice(2, 10) || '0'
@@ -82,8 +83,8 @@ export function MultiviewsMenu(): React.JSX.Element {
               <PopoverTrigger
                 render={
                   <Button
-                    variant="elevated"
-                    size="icon-circle"
+                    variant="ghost"
+                    size="icon-circle-sm"
                     aria-label="Multiview"
                   />
                 }

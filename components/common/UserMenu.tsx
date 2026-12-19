@@ -30,6 +30,10 @@ import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { Spinner } from '@/components/ui/spinner'
 import { useHomeSpot } from '@/contexts/HomeSpotContext'
 
+// Lines the menu up with the account pill's right edge, like FavoritesMenu:
+// just the pill's padding (p-1 in MapNavigator).
+const ALIGN_OFFSET_PX = -4
+
 interface UserMenuProps {
   user: User
 }
@@ -89,8 +93,8 @@ export function UserMenu({ user }: UserMenuProps): React.JSX.Element | null {
                 disabled={isSigningOut}
                 render={
                   <Button
-                    variant="elevated"
-                    size="icon-circle"
+                    variant="default"
+                    size="icon-circle-sm"
                     aria-label="Account menu"
                     disabled={isSigningOut}
                     className="text-sm font-semibold"
@@ -106,8 +110,9 @@ export function UserMenu({ user }: UserMenuProps): React.JSX.Element | null {
           </TooltipContent>
         </Tooltip>
         <DropdownMenuContent
-          side={isDesktop ? 'top' : 'bottom'}
-          align={isDesktop ? 'start' : 'end'}
+          side="bottom"
+          align="end"
+          alignOffset={ALIGN_OFFSET_PX}
           sideOffset={12}
           className="w-56"
         >
